@@ -1348,7 +1348,10 @@
     "Tenente-Coronel": 134.0,
     "Coronel": 134.0,
     "_naoSocio": 94.5
-   }
+   },
+   "repasseDesde": "2026-11",
+   "taxaFolhaPct": 0,
+   "aprovarAcima": 1000
   }
  },
  "fin_fixas": {
@@ -2140,6 +2143,56 @@
    "linhaId": "ln2",
    "custo": 39.9,
    "criadoEm": "2026-11-01T12:00:00.000Z"
+  },
+  "ob-quadra-1": {
+   "tipo": "saida",
+   "desc": "Reforma do alambrado da quadra (1/2)",
+   "cat": "Manutenção do clube",
+   "valor": 1800,
+   "venc": "2026-12-10",
+   "comp": "2026-12",
+   "status": "aberto",
+   "pagoEm": null,
+   "forma": "Transferência",
+   "obs": "Orçamento aprovado em reunião",
+   "origem": "avulso",
+   "fornecedorId": "fn-3",
+   "area": "Clube",
+   "parc": {
+    "n": 1,
+    "de": 2,
+    "grupo": "ob-quadra"
+   },
+   "aprov": {
+    "st": "pendente",
+    "em": "2026-11-28"
+   },
+   "criadoEm": "2026-11-28T12:00:00.000Z"
+  },
+  "ob-quadra-2": {
+   "tipo": "saida",
+   "desc": "Reforma do alambrado da quadra (2/2)",
+   "cat": "Manutenção do clube",
+   "valor": 1800,
+   "venc": "2027-01-10",
+   "comp": "2027-01",
+   "status": "aberto",
+   "pagoEm": null,
+   "forma": "Transferência",
+   "obs": "Orçamento aprovado em reunião",
+   "origem": "avulso",
+   "fornecedorId": "fn-3",
+   "area": "Clube",
+   "parc": {
+    "n": 2,
+    "de": 2,
+    "grupo": "ob-quadra"
+   },
+   "aprov": {
+    "st": "pendente",
+    "em": "2026-11-28"
+   },
+   "criadoEm": "2026-11-28T12:00:00.000Z"
   }
  },
  "fin_mens": {
@@ -2831,6 +2884,20 @@
      ],
      "dc": false
     }
+   }
+  },
+  "integracoes": {
+   "extrato": {
+    "provedor": "API do BANESE",
+    "ativo": false
+   },
+   "pix": {
+    "provedor": "",
+    "ativo": false
+   },
+   "boleto": {
+    "provedor": "",
+    "ativo": false
    }
   }
  },
@@ -3672,6 +3739,114 @@
    "por": "equipe",
    "porNome": "Tesouraria",
    "lidos": {}
+  }
+ },
+ "fin_contas": {
+  "ct-banese": {
+   "nome": "BANESE conta corrente",
+   "tipo": "banco",
+   "banco": "BANESE",
+   "agencia": "0000",
+   "numero": "00.000000-0",
+   "saldoInicial": 398500,
+   "saldoData": "",
+   "formas": [
+    "PIX",
+    "Transferência",
+    "Boleto",
+    "Cartão"
+   ],
+   "principal": true,
+   "ativa": true,
+   "ordem": 0,
+   "criadoEm": "2026-11-30T12:00:00.000Z"
+  },
+  "ct-caixa": {
+   "nome": "Caixa da secretaria",
+   "tipo": "caixa",
+   "banco": "",
+   "agencia": "",
+   "numero": "",
+   "saldoInicial": 1500,
+   "saldoData": "",
+   "formas": [
+    "Dinheiro"
+   ],
+   "principal": false,
+   "ativa": true,
+   "ordem": 1,
+   "criadoEm": "2026-11-30T12:00:00.000Z"
+  },
+  "ct-aplic": {
+   "nome": "Aplicação BANESE",
+   "tipo": "aplicacao",
+   "banco": "BANESE",
+   "agencia": "0000",
+   "numero": "aplicação",
+   "saldoInicial": 0,
+   "saldoData": "",
+   "formas": [],
+   "principal": false,
+   "ativa": true,
+   "ordem": 2,
+   "criadoEm": "2026-11-30T12:00:00.000Z"
+  }
+ },
+ "fin_transf": {
+  "tf-1": {
+   "de": "ct-banese",
+   "para": "ct-aplic",
+   "valor": 20000,
+   "data": "2026-10-05",
+   "desc": "Aplicação da reserva",
+   "origem": "manual",
+   "criadoEm": "2026-10-05T12:00:00.000Z",
+   "por": "equipe"
+  }
+ },
+ "fornecedores": {
+  "fn-1": {
+   "nome": "Energia Exemplo Distribuidora",
+   "doc": "",
+   "contato": "Atendimento empresarial",
+   "tel": "",
+   "pix": "",
+   "cat": "Energia elétrica",
+   "ativo": true,
+   "criadoEm": "2026-11-30T12:00:00.000Z"
+  },
+  "fn-2": {
+   "nome": "Contabilidade Exemplo Ltda.",
+   "doc": "",
+   "contato": "Escritório",
+   "tel": "",
+   "pix": "",
+   "cat": "Contabilidade",
+   "ativo": true,
+   "criadoEm": "2026-11-30T12:00:00.000Z"
+  },
+  "fn-3": {
+   "nome": "Construtora Exemplo",
+   "doc": "",
+   "contato": "Encarregado de obras",
+   "tel": "",
+   "pix": "",
+   "cat": "Manutenção do clube",
+   "ativo": true,
+   "criadoEm": "2026-11-30T12:00:00.000Z"
+  }
+ },
+ "fin_orcamento": {
+  "2026": {
+   "itens": {
+    "entrada|Mensalidades": 600,
+    "entrada|Aluguel do salão": 800,
+    "saida|Energia elétrica": 450,
+    "saida|Água": 120,
+    "saida|Contabilidade": 350,
+    "saida|Manutenção do clube": 600
+   },
+   "editadoEm": "2026-11-30T12:00:00.000Z"
   }
  }
 }

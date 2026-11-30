@@ -1,0 +1,43 @@
+- id: "1"
+  title: Contas, transferências e extrato por conta
+  description: >-
+    CAP-1: fin_contas com saldo inicial e formas; contas virtuais _principal e _transito; o41Movs junta mensalidades,
+    lançamentos e transferências com a conta de cada um; saldoCaixa = soma das contas reais; aba Contas com saldos,
+    extrato por período, transferir e cadastrar; receber mensalidade com forma e conta.
+  invoke_dev_with: >-
+    Reatribuir views.financeiro com as abas novas; o resumo mostra saldo por conta e o trânsito; ajustes vão para a aba Ajustes.
+- id: "2"
+  title: Repasses a operadoras e fornecedores de benefícios
+  description: >-
+    CAP-2: aba Repasses, parte Terceiros: agrupa fin_lanc plano/cartao/telefonia/vale do mês por terceiro; lançar a fatura
+    cria rp-<terceiro>-<mês> (saída, Repasse a operadoras) com esperado e diferença; resultado próprio separa terceiros.
+- id: "3"
+  title: Repasse da folha e do débito em conta
+  description: >-
+    CAP-3: aba Repasses, parte Folha e débito: remessas com retorno lido, bruto, taxa, a registrar; registrar repasse grava
+    fin_repasses, fin_transf do trânsito para a conta e tx-<remessa>; diferença opcional df-<remessa>; tira o botão
+    Baixar desconto em folha da tela de Mensalidades.
+- id: "4"
+  title: Conferência com o extrato e conectores de API
+  description: >-
+    CAP-4: importar OFX/CSV por conta em fin_extrato; casar por conta, valor e data ±3 dias; sugerir PIX informado;
+    criar lançamento conferido ou ignorar; app_config/integracoes com conectores extrato/pix/boleto e stubs api/banco-extrato.js
+    e api/pix-webhook.js.
+- id: "5"
+  title: Categorias, fornecedores e despesa completa
+  description: >-
+    CAP-5: app_config/fin_categorias editável (CAT_IN/CAT_OUT mutados), áreas; fornecedores; formLanc com fornecedor, área,
+    conta, anexo, parcelas e aprovação acima de aprovarAcima; Pagar bloqueado sem aprovação; pendência na Ordem do dia.
+- id: "6"
+  title: Fechamento do mês
+  description: >-
+    CAP-6: aba Fechamento com lista de conferência; fechar grava fin_fechamentos com saldos e totais; escrever embrulhado
+    barra fin_mens, fin_lanc e fin_transf do mês fechado; reabrir só admin com motivo.
+- id: "7"
+  title: Painel, previsão, orçamento, recibo e menu
+  description: >-
+    CAP-7: aba Painel (12 meses, receita por origem, inadimplência, previsão 30/60/90), Orçamento anual por categoria,
+    recibo em PDF, grupo Financeiro no menu; REL o41extrato, o41repasses, o41orcamento.
+  invoke_dev_with: >-
+    Ao fim: dados-exemplo com contas, fornecedores e config; regerar apresentacao-assomise; teste do sinal de sucesso;
+    atualizar 03-modulos; commit e push.

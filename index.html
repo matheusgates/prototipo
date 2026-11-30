@@ -1181,7 +1181,7 @@ async function iniciar(){
   sub("reservas",s=>{portal.res=s.docs.map(d=>Object.assign({id:d.id},d.data()))});
   db.doc("fin_config/geral").onSnapshot(d=>{fin.cfg=d.exists?d.data():{};refresh()},()=>{});
   iniciarLgpd();iniciarApp();iniciarOnda1();iniciarOnda2();
-  iniciarOnda34();iniciarOnda5();iniciarOnda35();iniciarOnda38();iniciarOnda39();iniciarOnda40();
+  iniciarOnda34();iniciarOnda5();iniciarOnda35();iniciarOnda38();iniciarOnda39();iniciarOnda40();iniciarOnda41();
 }
 
 /* ---------- interface ---------- */
@@ -6752,6 +6752,588 @@ function ligarOnda40(){
 @media (prefers-reduced-motion:reduce){.o40-chev{transition:none}}
 `;document.head.append(st)})();
 
+/* ---------- v41 · onda 7 (BMAD, spec-onda7-financeiro): financeiro alinhado: contas e extrato, repasses a operadoras, repasse da folha com taxa, conferência com o extrato do banco (pronta para API), categorias, fornecedores, despesa com anexo, parcelas e aprovação, fechamento do mês, painel de 12 meses, previsão, orçamento e recibo ---------- */
+/* Coleções novas: fin_contas, fin_transf, fin_repasses, fin_extrato, fornecedores, fin_fechamentos, fin_orcamento. Configuração: app_config/fin_categorias {in,out,areas}, app_config/integracoes {extrato,pix,boleto} (só provedor e situação, nunca chave).
+   fin_config/geral ganha repasseDesde, taxaFolhaPct, aprovarAcima. fin_lanc ganha conta, fornecedorId, area, anexo, parc, aprov, terceiro, esperado; novos rp-<terceiro>-<mês>, tx-<remessa>, df-<remessa>. Itens de fin_mens ganham conta.
+   Reatribui views.financeiro, finMens, finLanc, formLanc e saldoCaixa; embrulha escrever (mês fechado) e pendencias.
+   Ganchos: iniciarOnda41 (iniciar), o41Click (clique, antes de todos), o41Change (change), ligarOnda41 (fim de route) */
+let o41={contas:[],transf:[],rep:[],ext:[],forn:[],fech:{},orc:{},cats:{},integ:{}};
+let o41UI={conta:"",de:"",ate:"",transf:false,cEd:null,terc:null,repF:null,extConta:"",extImp:null,extLanc:null,fEd:null,reab:false,fechConf:false,orcAno:hoje().slice(0,4),lendo:false};
+const O41_TRANS="_transito",O41_PRINC="_principal";
+const O41_IN_NOVAS=["Telefonia","Caminhão","Cartão da associação","Vales","Lançamentos padrões","Acordos"];
+const O41_OUT_NOVAS=["Repasse a operadoras","Tarifas e taxas bancárias","Indicações","Diferença de repasse"];
+const O41_AREAS=["Administrativo","Sede","Clube","Eventos","Benefícios"];
+const O41_IN0=CAT_IN.slice(),O41_OUT0=CAT_OUT.slice();
+const O41_TERC={plano:1,cartao:1,telefonia:1,vale:1};
+const O41_TIPOS_CONTA={caixa:"Caixa (dinheiro)",banco:"Conta corrente",aplicacao:"Aplicação"};
+const O41_FORMAS_REC=["Dinheiro","PIX","Transferência","Boleto","Cartão"];
+const O41_TREM={folha:"Folha",prev:"Previdência",banco:"Débito em conta"};
+const O41_INTEG={
+ extrato:{n:"Extrato da conta pela API do banco",d:"Traz as movimentações da conta para a conferência, sem baixar o arquivo OFX.",url:"/api/banco-extrato",prov:["API do BANESE","Banco do Brasil","Itaú","Inter","Sicoob","Open Finance (agregador)","Outro"]},
+ pix:{n:"PIX com baixa automática",d:"O banco avisa o servidor quando um PIX cai, e a mensalidade é baixada sozinha.",url:"/api/pix-webhook",prov:["API PIX do BANESE","Asaas","Efí","Mercado Pago","Inter","Outro"]},
+ boleto:{n:"Boleto registrado",d:"Gera o boleto registrado para o associado e baixa quando ele é pago.",url:"/api/boleto",prov:["BANESE (CNAB ou API)","Asaas","Efí","Inter","Outro"]}};
+const o41R=v=>Math.round((+v||0)*100)/100;
+const o41Num=v=>{if(typeof v==="number")return v;let s=String(v||"").trim().replace(/R\$|\s/g,"");if(!s)return 0;const neg=/^-|^\(|D$/i.test(s);s=s.replace(/[()\-+DC]/gi,"");if(s.includes(","))s=s.replace(/\./g,"").replace(",",".");const n=parseFloat(s);return isNaN(n)?0:(neg?-n:n)};
+const o41Fim=c=>{const[y,m]=c.split("-").map(Number);return c+"-"+pad2(new Date(y,m,0).getDate())};
+const o41Hash=s=>{let h=2166136261;for(const ch of String(s)){h^=ch.charCodeAt(0);h=Math.imul(h,16777619)}return(h>>>0).toString(36)};
+const o41Slug=s=>String(s||"").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,40);
+const o41Data=v=>{if(typeof v==="number"&&v>20000&&v<80000)return new Date(Date.UTC(1899,11,30)+v*864e5).toISOString().slice(0,10);const s=String(v||"").trim();let m=s.match(/^(\d{2})\/(\d{2})\/(\d{2,4})/);if(m)return`${m[3].length===2?"20"+m[3]:m[3]}-${m[2]}-${m[1]}`;m=s.match(/^(\d{4})-(\d{2})-(\d{2})/);return m?m[0]:""};
+const o41Aprova=()=>["admin","diretoria"].includes(papel());
+const o41Token=()=>{try{return localStorage.getItem("envio_token")||""}catch{return""}};
+const o41Exp=k=>`<details class="o40-exp"><summary class="btn ghost sm">Exportar</summary><div class="mais-m">${[["xlsx","Excel"],["pdf","PDF"],["csv","CSV"]].map(([f,n])=>`<button class="btn ghost" data-o41exp="${k}:${f}">${n}</button>`).join("")}</div></details>`;
+ACESSO.diretoria.push("financeiro");
+
+/* ---- categorias e áreas editáveis (as listas antigas são mudadas no lugar, então os formulários antigos já veem as novas) ---- */
+function o41AplicarCats(){const c=o41.cats||{},u=l=>[...new Set(l.map(s=>String(s).trim()).filter(Boolean))];
+  CAT_IN.splice(0,CAT_IN.length,...u(c.in&&c.in.length?c.in:[...O41_IN0,...O41_IN_NOVAS]));
+  CAT_OUT.splice(0,CAT_OUT.length,...u(c.out&&c.out.length?c.out:[...O41_OUT0,...O41_OUT_NOVAS]))}
+const o41Areas=()=>(o41.cats&&o41.cats.areas&&o41.cats.areas.length?o41.cats.areas:O41_AREAS);
+o41AplicarCats();
+
+/* ---------- story 1 · contas, transferências e extrato ---------- */
+const o41Contas=()=>{const l=o41.contas.filter(c=>c.ativa!==false).sort((a,b)=>(+a.ordem||0)-(+b.ordem||0)||String(a.nome).localeCompare(String(b.nome),"pt-BR"));
+  return l.length?l:[{id:O41_PRINC,nome:"Conta principal",tipo:"banco",saldoInicial:+(fin.cfg.saldoInicial||0),formas:[],virtual:true}]};
+const o41NomeC=id=>id===O41_TRANS?"Em trânsito (folha e débito)":((o41.contas.find(c=>c.id===id)||o41Contas().find(c=>c.id===id)||{}).nome||"Conta principal");
+const o41Transito=(forma,comp)=>(forma===FORMA_FOLHA||forma===FORMA_DEB)&&!!fin.cfg.repasseDesde&&String(comp||"")>=fin.cfg.repasseDesde;
+function o41ContaDe(forma,comp,expl){
+  if(expl&&(expl===O41_TRANS||o41.contas.some(c=>c.id===expl)))return expl;
+  if(o41Transito(forma,comp))return O41_TRANS;
+  const r=o41Contas(),c=r.find(x=>(x.formas||[]).includes(forma))||r.find(x=>x.principal)||r.find(x=>x.tipo==="banco")||r[0];return c.id}
+let o41MC=null;
+function o41Movs(){const k=[fin.mens,fin.lanc,o41.transf,o41.contas,fin.cfg];if(o41MC&&o41MC.k.every((x,i)=>x===k[i]))return o41MC.v;const m=[];
+  Object.entries(fin.mens).forEach(([c,d])=>Object.entries((d&&d.itens)||{}).forEach(([id,i])=>{if(!i||i.status!=="pago")return;const f=i.pagForma||i.forma;
+    m.push({k:`m:${c}:${id}`,data:String(i.pagoEm||d.venc||c+"-01").slice(0,10),conta:o41ContaDe(f,c,i.conta),valor:+i.valor||0,desc:`Mensalidade de ${curtoMes(c)} · ${i.nome}`,cat:"Mensalidades",forma:f,comp:c})}));
+  fin.lanc.forEach(l=>{if(l.status!=="pago")return;m.push({k:"l:"+l.id,data:String(l.pagoEm||l.venc||"").slice(0,10),conta:o41ContaDe(l.forma,l.comp,l.conta),valor:(l.tipo==="entrada"?1:-1)*(+l.valor||0),desc:l.desc,cat:l.cat,forma:l.forma,comp:l.comp,lanc:l})});
+  o41.transf.forEach(t=>{const d=String(t.data||"").slice(0,10),v=+t.valor||0;
+    m.push({k:`t:${t.id}:s`,data:d,conta:t.de,valor:-v,desc:t.desc||`Transferência para ${o41NomeC(t.para)}`,cat:"Transferência",transf:t,comp:d.slice(0,7)});
+    m.push({k:`t:${t.id}:e`,data:d,conta:t.para,valor:v,desc:t.desc||`Transferência de ${o41NomeC(t.de)}`,cat:"Transferência",transf:t,comp:d.slice(0,7)})});
+  m.sort((a,b)=>String(a.data).localeCompare(String(b.data)));o41MC={k,v:m};return m}
+function o41Saldo(id,ate){const c=o41Contas().find(x=>x.id===id)||o41.contas.find(x=>x.id===id),ini=c?+c.saldoInicial||0:0,desde=(c&&c.saldoData)||"";
+  return o41R(ini+soma(o41Movs().filter(x=>x.conta===id&&(!ate||x.data<=ate)&&(!desde||x.data>=desde)),x=>x.valor))}
+saldoCaixa=function(){return o41R(soma(o41Contas(),c=>o41Saldo(c.id)))};
+const o41ConcSet=()=>new Set(o41.ext.filter(e=>e.conc&&e.conc.k).map(e=>e.conc.k));
+const o41ContasOpts=(sel,vazio)=>(vazio?`<option value="">${vazio}</option>`:"")+o41Contas().filter(x=>!x.virtual).map(x=>`<option value="${x.id}" ${x.id===sel?"selected":""}>${esc(x.nome)}</option>`).join("");
+
+function o41ContasHTML(c,ed){const cs=o41Contas(),virt=!!cs[0].virtual,tr=o41Saldo(O41_TRANS),mostraTr=!!fin.cfg.repasseDesde||Math.abs(tr)>=0.01;
+  const sel=o41UI.conta||cs[0].id,de=o41UI.de||c+"-01",ate=o41UI.ate||o41Fim(c);
+  const card=x=>{const s=o41Saldo(x.id);return `<div class="o41-cc${x.id===sel?" on":""}"><div class="o41-cch"><b>${esc(x.nome)}</b><span class="pill neutral">${x.id===O41_TRANS?"Virtual":O41_TIPOS_CONTA[x.tipo]||"Conta"}</span></div><span class="o41-cs${s<0?" neg":""}">${brlSinal(s)}</span>
+    <small>${x.id===O41_TRANS?"O que a folha e o débito já baixaram e o órgão ou o banco ainda não repassou.":[x.banco,x.agencia&&"ag. "+x.agencia,x.numero&&"conta "+x.numero].filter(Boolean).map(esc).join(" · ")||(x.virtual?"Saldo único: nenhuma conta cadastrada ainda.":"")}</small>
+    ${x.id!==O41_TRANS?`<small>${(x.formas||[]).length?"Recebe: "+x.formas.map(esc).join(", "):x.principal||x.virtual?"Recebe o que não tem conta definida":""}${x.saldoData?` · saldo inicial em ${fmtData(x.saldoData)}`:""}</small>`:""}
+    <div class="actions"><button class="btn ghost sm" data-o41verconta="${x.id}">Ver extrato</button>${ed&&!x.virtual&&x.id!==O41_TRANS?`<button class="btn ghost sm" data-o41ced="${x.id}">Editar</button>`:""}</div></div>`};
+  const E=o41UI.cEd,ce=E&&E!=="novo"?o41.contas.find(x=>x.id===E):null,cv=ce||{tipo:"banco",formas:[],ativa:true};
+  const fConta=E?`<div class="panel o41-form"><h3>${ce?"Editar conta":"Nova conta"}</h3><div class="o3-f">
+    <label>Nome *<input id="o41-cn" value="${esc(cv.nome||"")}" placeholder="Ex.: BANESE conta corrente"></label>
+    <label>Tipo<select id="o41-ct">${Object.entries(O41_TIPOS_CONTA).map(([k,n])=>`<option value="${k}" ${k===cv.tipo?"selected":""}>${n}</option>`).join("")}</select></label>
+    <label>Banco<input id="o41-cb" value="${esc(cv.banco||"")}" placeholder="Ex.: BANESE"></label><label>Agência<input id="o41-ca" value="${esc(cv.agencia||"")}" inputmode="numeric"></label><label>Número da conta<input id="o41-cnu" value="${esc(cv.numero||"")}"></label>
+    <label>Saldo inicial (R$)<input id="o41-cs" type="number" step="0.01" value="${cv.saldoInicial??""}" placeholder="0,00"></label><label>Saldo inicial em<input id="o41-csd" type="date" value="${esc(cv.saldoData||"")}"></label></div>
+    <p class="rank" style="margin:10px 0 4px">Formas de pagamento que caem nesta conta (cada forma fica em uma conta só). Desconto em folha e débito em conta ficam em trânsito até o repasse, se o controle estiver ligado em Ajustes.</p>
+    <div class="o41-fms">${FORMAS.map(f=>`<label class="o40-ck2"><input type="checkbox" data-o41cf value="${esc(f)}" ${(cv.formas||[]).includes(f)?"checked":""}> ${esc(f)}</label>`).join("")}</div>
+    <div class="o41-fms"><label class="o40-ck2"><input type="checkbox" id="o41-cp" ${cv.principal?"checked":""}> Conta principal (recebe o que não tem conta definida)</label><label class="o40-ck2"><input type="checkbox" id="o41-cat" ${cv.ativa!==false?"checked":""}> Ativa</label></div>
+    <div class="actions" style="margin-top:12px"><button class="btn" data-o41csalva="${E}">Salvar conta</button><button class="btn ghost" data-o41ced="">Cancelar</button></div></div>`:"";
+  const reais=cs.filter(x=>!x.virtual);
+  const fTr=o41UI.transf?`<div class="panel o41-form"><h3>Transferir entre contas</h3><div class="o3-f">
+    <label>De<select id="o41-td">${o41ContasOpts(reais[0]&&reais[0].id)}</select></label><label>Para<select id="o41-tp">${o41ContasOpts(reais[1]&&reais[1].id)}</select></label>
+    <label>Valor (R$) *<input id="o41-tv" type="number" min="0" step="0.01" placeholder="0,00"></label><label>Data<input id="o41-tdt" type="date" value="${hoje()}"></label><label class="full">Descrição<input id="o41-tds" placeholder="Ex.: depósito do dinheiro do caixa"></label></div>
+    <div class="actions" style="margin-top:12px"><button class="btn" data-o41tok>Transferir</button><button class="btn ghost" data-o41tr="0">Cancelar</button></div></div>`:"";
+  /* extrato da conta escolhida */
+  const cc=new Set(o41ConcSet()),ant=o41Saldo(sel,addDias(de,-1)),c0=o41Contas().find(x=>x.id===sel)||o41.contas.find(x=>x.id===sel);
+  const ini=c0&&c0.saldoData&&c0.saldoData>de?0:ant;
+  const mv=o41Movs().filter(x=>x.conta===sel&&x.data>=de&&x.data<=ate&&(!c0||!c0.saldoData||x.data>=c0.saldoData));let s=c0&&c0.saldoData&&c0.saldoData>=de?(+c0.saldoInicial||0):ant;
+  const linhas=mv.map(x=>{s=o41R(s+x.valor);return `<tr><td class="mono">${fmtData(x.data)}</td><td>${esc(x.desc)}<div class="rank">${esc(x.cat||"")}${x.forma?" · "+esc(x.forma):""}</div></td><td class="num">${x.valor>0?brl(x.valor):""}</td><td class="num">${x.valor<0?brl(-x.valor):""}</td><td class="num">${brlSinal(s)}</td><td>${cc.has(x.k)?`<span class="pill ok" title="Conferido com o extrato do banco">conferido</span>`:""}${ed&&x.transf&&x.transf.origem!=="repasse"&&x.k.endsWith(":s")?` <button class="btn ghost sm" data-o41tdel="${x.transf.id}">Apagar</button>`:""}</td></tr>`});
+  return `${virt?`<div class="notice">Você ainda usa um saldo único. Cadastre as contas reais da associação para ver o saldo de cada uma e conferir com o extrato do banco. ${ed?`<button class="btn sm" data-o41sugerir>Criar Caixa e BANESE</button>`:""}</div>`:""}
+  <div class="toolbar"><span class="rank" style="flex:1;align-self:center">Saldo nas contas: <b>${brlSinal(saldoCaixa())}</b>${mostraTr?` · em trânsito: <b>${brlSinal(tr)}</b>`:""}</span>${ed?`<button class="btn ghost" data-o41tr="1" ${reais.length<2?"disabled title=\"Cadastre pelo menos duas contas\"":""}>Transferir</button><button class="btn" data-o41ced="novo">+ Conta</button>`:""}</div>
+  ${fConta}${fTr}
+  <div class="grid o41-ccs">${cs.map(card).join("")}${mostraTr?card({id:O41_TRANS,nome:"Em trânsito (folha e débito)"}):""}</div>
+  <div class="panel" style="margin-top:14px"><div class="serv-h"><div><h3 style="margin:0">Extrato · ${esc(o41NomeC(sel))}</h3><p class="rank" style="margin:2px 0 0">${mv.length} ${o34Pl(mv.length,"movimento","movimentos")} · saldo no fim do período ${brlSinal(s)}</p></div>${o41Exp("extrato")}</div>
+   <div class="o3-f" style="margin-top:10px"><label>Conta<select id="o41-xc">${cs.map(x=>`<option value="${x.id}" ${x.id===sel?"selected":""}>${esc(x.nome)}</option>`).join("")}${mostraTr?`<option value="${O41_TRANS}" ${sel===O41_TRANS?"selected":""}>Em trânsito (folha e débito)</option>`:""}</select></label><label>De<input id="o41-xde" type="date" value="${de}"></label><label>Até<input id="o41-xate" type="date" value="${ate}"></label></div>
+   <div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>Data</th><th>Descrição</th><th class="num">Entrada</th><th class="num">Saída</th><th class="num">Saldo</th><th></th></tr></thead><tbody>
+   <tr class="o41-ant"><td class="mono">${fmtData(addDias(de,-1))}</td><td colspan="3">Saldo anterior</td><td class="num">${brlSinal(c0&&c0.saldoData&&c0.saldoData>=de?(+c0.saldoInicial||0):ant)}</td><td></td></tr>
+   ${linhas.join("")||`<tr><td colspan="6" style="color:var(--muted)">Nenhum movimento nesta conta no período.</td></tr>`}</tbody></table></div></div>`}
+function o41ExtratoRows(){const cs=o41Contas(),sel=o41UI.conta||cs[0].id,c=finUI.mes,de=o41UI.de||c+"-01",ate=o41UI.ate||o41Fim(c);let s=o41Saldo(sel,addDias(de,-1));
+  return{t:`Extrato ${o41NomeC(sel)} ${fmtData(de)} a ${fmtData(ate)}`,cols:["Data","Descrição","Categoria","Forma","Entrada","Saída","Saldo"],rows:o41Movs().filter(x=>x.conta===sel&&x.data>=de&&x.data<=ate).map(x=>{s=o41R(s+x.valor);return[fmtData(x.data),x.desc,x.cat||"",x.forma||"",x.valor>0?x.valor:"",x.valor<0?-x.valor:"",s]}),res:[["Conta",o41NomeC(sel)],["Saldo no fim",brlSinal(s)]]}}
+async function o41SalvarConta(id){const nome=$("#o41-cn").value.trim();if(!nome)return toast("Dê um nome à conta.");
+  const formas=[...document.querySelectorAll("[data-o41cf]:checked")].map(x=>x.value);
+  const d={nome,tipo:$("#o41-ct").value,banco:$("#o41-cb").value.trim(),agencia:$("#o41-ca").value.trim(),numero:$("#o41-cnu").value.trim(),saldoInicial:o41R(o41Num($("#o41-cs").value)),saldoData:$("#o41-csd").value||"",formas,principal:$("#o41-cp").checked,ativa:$("#o41-cat").checked};
+  const nid=id==="novo"?db.collection("fin_contas").doc().id:id;
+  for(const o of o41.contas.filter(x=>x.id!==nid)){const upd={};if((o.formas||[]).some(f=>formas.includes(f)))upd.formas=(o.formas||[]).filter(f=>!formas.includes(f));if(d.principal&&o.principal)upd.principal=false;if(Object.keys(upd).length)await escrever(o.id,r=>r.update(upd),null,"fin_contas")}
+  if(await escrever(nid,r=>id==="novo"?r.set(Object.assign(d,{criadoEm:new Date().toISOString(),ordem:o41.contas.length})):r.update(d),id==="novo"?"Conta cadastrada":"Conta salva","fin_contas")){registrar(id==="novo"?"Cadastrou conta bancária":"Editou conta bancária",null,nome);o41UI.cEd=null;o41UI.conta=nid;rerender()}}
+async function o41Sugerir(){const r1=db.collection("fin_contas").doc().id,r2=db.collection("fin_contas").doc().id,t=new Date().toISOString();
+  await escrever(r1,r=>r.set({nome:"Caixa da secretaria",tipo:"caixa",banco:"",agencia:"",numero:"",saldoInicial:0,saldoData:"",formas:["Dinheiro"],principal:false,ativa:true,ordem:1,criadoEm:t}),null,"fin_contas");
+  if(await escrever(r2,r=>r.set({nome:"BANESE conta corrente",tipo:"banco",banco:"BANESE",agencia:"",numero:"",saldoInicial:+(fin.cfg.saldoInicial||0),saldoData:"",formas:["PIX","Transferência","Boleto","Cartão"],principal:true,ativa:true,ordem:0,criadoEm:t}),"Contas criadas: confira a agência, o número e o saldo inicial","fin_contas")){registrar("Cadastrou contas bancárias",null,"Caixa e BANESE");o41UI.conta=r2;rerender()}}
+async function o41Transferir(){const de=$("#o41-td").value,para=$("#o41-tp").value,v=o41R(o41Num($("#o41-tv").value)),d=$("#o41-tdt").value||hoje();
+  if(!de||!para||de===para)return toast("Escolha duas contas diferentes.");if(!(v>0))return toast("Informe o valor.");
+  const id=db.collection("fin_transf").doc().id;
+  if(await escrever(id,r=>r.set({de,para,valor:v,data:d,desc:$("#o41-tds").value.trim(),origem:"manual",criadoEm:new Date().toISOString(),...o35Autor()}),"Transferência registrada","fin_transf")){registrar("Transferiu entre contas",null,`${o41NomeC(de)} → ${o41NomeC(para)} · ${brl(v)}`);o41UI.transf=false;rerender()}}
+
+/* receber mensalidade escolhendo data, forma e conta (e já com recibo) */
+function o41FormReceber(c,id){const i=(itensMes(c)||[]).find(y=>y.id===id);if(!i)return;aberto={tipo:"receber",id};const f=O41_FORMAS_REC.includes(i.forma)?i.forma:"Dinheiro";
+  gaveta("Receber mensalidade",esc(`${i.nome} · ${nomeMes(c)}`),`<form class="form" id="o41-frec" novalidate><p class="full" style="margin:0"><b style="font-size:20px">${brl(i.valor)}</b> <span class="rank">· vencimento ${fmtData(i.venc)}</span></p>
+   <label for="o41-rcd">Data do recebimento<input id="o41-rcd" type="date" value="${hoje()}"></label>
+   <label for="o41-rcf">Forma<select id="o41-rcf">${opts(O41_FORMAS_REC,f)}</select></label>
+   <label class="full" for="o41-rcc">Conta<select id="o41-rcc">${o41ContasOpts("","Pela forma de pagamento")}</select></label>
+   <label class="full o40-ck2"><input type="checkbox" id="o41-rcr" checked> Baixar o recibo em PDF</label>
+   <div class="full actions"><button class="btn" type="submit">Confirmar recebimento</button><button class="btn ghost" type="button" data-fechar>Cancelar</button></div></form>`);
+  $("#o41-frec").addEventListener("submit",async e=>{e.preventDefault();const d=$("#o41-rcd").value||hoje(),fo=$("#o41-rcf").value,ct=$("#o41-rcc").value||null,rc=$("#o41-rcr").checked;
+    if(await escrever(c,r=>r.update({itens:{[id]:{status:"pago",pagoEm:d,pagForma:fo,conta:ct,recusa:null}}}),"Mensalidade recebida","fin_mens")){fecharGaveta();if(rc)setTimeout(()=>o41Recibo(`m:${c}:${id}`),300)}})}
+
+/* ---------- story 2 · repasses a operadoras e fornecedores de benefícios ---------- */
+function o41Terc(l){if(l.terceiro)return l.terceiro;
+  if(l.origem==="plano"){const ad=o4.ades.find(x=>x.id===l.adesaoId),p=ad&&o4.planos.find(y=>y.id===ad.planoId);return "Plano · "+((p&&p.operadora)||"Operadora do plano")}
+  if(l.origem==="cartao")return "Cartão · "+(((o39.cfg||{}).cartao||{}).administradora||"Administradora do cartão");
+  if(l.origem==="telefonia"){const x=o5.tel.find(y=>y.id===l.linhaId);return "Telefonia · "+((x&&x.operadora)||"Operadora")}
+  if(l.origem==="vale"){const b=o4.ben.find(y=>y.id===l.valeId),t=TIPOS_BEN.find(z=>z.k===(b&&b.tipo));return "Vale · "+((t&&t.n)||"Fornecedor")}
+  return null}
+function o41Terceiros(c){const g={};
+  fin.lanc.filter(l=>l.tipo==="entrada"&&O41_TERC[l.origem]&&l.comp===c).forEach(l=>{const n=o41Terc(l),k=o41Slug(n),x=g[k]||(g[k]={k,n,orig:l.origem,cob:0,rec:0,esp:0,qt:0});x.qt++;x.cob+=+l.valor||0;if(l.status==="pago")x.rec+=+l.valor||0;x.esp+=l.origem==="telefonia"&&+l.custo?+l.custo:+l.valor||0});
+  fin.lanc.filter(l=>l.origem==="repasse"&&l.comp===c&&String(l.id).startsWith("rp-")).forEach(l=>{const k=l.tercK||o41Slug(l.terceiro);const x=g[k]||(g[k]={k,n:l.terceiro||k,cob:0,rec:0,esp:+l.esperado||0,qt:0});x.fat=l});
+  return Object.values(g).map(x=>Object.assign(x,{cob:o41R(x.cob),rec:o41R(x.rec),esp:o41R(x.esp),dif:x.fat?o41R(+x.fat.valor-x.esp):null})).sort((a,b)=>a.n.localeCompare(b.n,"pt-BR"))}
+function o41Proprio(c){const t=totaisMes(c),ti=soma(t.ePagas.filter(l=>O41_TERC[l.origem])),to=soma(t.sPagas.filter(l=>l.origem==="repasse"&&String(l.id).startsWith("rp-")));
+  return{ti:o41R(ti),to:o41R(to),res:o41R(t.recebido-ti-(t.pago-to))}}
+async function o41LancFat(c,k){const x=o41Terceiros(c).find(y=>y.k===k);if(!x)return;const v=o41R(o41Num($("#o41-fv").value)),venc=$("#o41-fd").value||o41Fim(c);if(!(v>0))return toast("Informe o valor da fatura.");
+  const id=`rp-${k}-${c}`;
+  if(await escrever(id,r=>r.set({tipo:"saida",desc:`Fatura · ${x.n} · ${curtoMes(c)}`,cat:"Repasse a operadoras",valor:v,venc,comp:c,status:"aberto",pagoEm:null,forma:"Transferência",obs:$("#o41-fo").value.trim(),origem:"repasse",terceiro:x.n,tercK:k,esperado:x.esp,cobrado:x.cob,fornecedorId:($("#o41-ff")||{}).value||null,conta:null,criadoEm:new Date().toISOString(),...o35Autor()}),"Fatura lançada como conta a pagar","fin_lanc")){
+    registrar("Lançou fatura de terceiro",null,`${x.n} · ${nomeMes(c)} · ${brl(v)}`);o41UI.terc=null;rerender()}}
+
+/* ---------- story 3 · repasse da folha e do débito em conta ---------- */
+function o41Remessas(){const rd=fin.cfg.repasseDesde,pct=+fin.cfg.taxaFolhaPct||0;
+  return o2Rem.filter(r=>r.retorno).map(r=>{const ok=Object.values(r.itens||{}).filter(i=>i.ret&&i.ret.st==="ok"),bruto=o41R(soma(ok)),tl=o41R(soma(ok,i=>i.taxa||0)),taxa=tl>0?tl:(r.tipo!=="banco"&&pct?o41R(bruto*pct/100):0);
+    return{r,bruto,taxa,n:ok.length,rep:o41.rep.find(x=>x.id===r.id),trans:!!rd&&String(r.comp)>=rd}}).sort((a,b)=>String(b.r.comp).localeCompare(String(a.r.comp))||String(b.r.retorno.lidoEm).localeCompare(String(a.r.retorno.lidoEm)))}
+const o41RepPend=()=>o41Remessas().filter(x=>x.trans&&!x.rep&&x.bruto>0);
+const o41TitRem=r=>`${O41_TREM[r.tipo]||r.tipo} · ${curtoMes(r.comp)}`;
+async function o41RegRep(id){const x=o41Remessas().find(y=>y.r.id===id);if(!x)return;
+  const data=$("#o41-rd").value||hoje(),conta=$("#o41-rc").value,cred=o41R(o41Num($("#o41-rv").value)),taxa=o41R(o41Num($("#o41-rt").value));
+  if(!conta)return toast("Escolha a conta onde o dinheiro caiu.");if(!(cred>0))return toast("Informe o valor creditado.");
+  const liq=o41R(x.bruto-taxa),dif=o41R(cred-liq),tit=o41TitRem(x.r),au=o35Autor(),t=new Date().toISOString(),ext=o41UI.repF&&o41UI.repF.ext;
+  if(!await escrever("rp-"+id,r=>r.set({de:O41_TRANS,para:conta,valor:x.bruto,data,desc:`Repasse · ${tit}`,origem:"repasse",repasseId:id,criadoEm:t,...au}),null,"fin_transf"))return;
+  if(taxa>0)await escrever("tx-"+id,r=>r.set({tipo:"saida",desc:`Taxa administrativa · ${tit}`,cat:"Tarifas e taxas bancárias",valor:taxa,venc:data,comp:data.slice(0,7),status:"pago",pagoEm:data,forma:"Transferência",conta,obs:"",origem:"taxa",remessaId:id,criadoEm:t}),null,"fin_lanc");
+  if(Math.abs(dif)>=0.01)await escrever("df-"+id,r=>r.set({tipo:dif<0?"saida":"entrada",desc:`Diferença no repasse · ${tit}`,cat:dif<0?"Diferença de repasse":"Outras receitas",valor:Math.abs(dif),venc:data,comp:data.slice(0,7),status:"pago",pagoEm:data,forma:"Transferência",conta,obs:`Esperado ${brl(liq)}, creditado ${brl(cred)}`,origem:"repasse-dif",remessaId:id,criadoEm:t}),null,"fin_lanc");
+  await escrever(id,r=>r.set({tipo:x.r.tipo,comp:x.r.comp,bruto:x.bruto,taxa,liquido:liq,creditado:cred,diferenca:dif,data,conta,em:t,...au}),"Repasse registrado","fin_repasses");
+  if(ext)await escrever(ext,r=>r.update({conc:{tipo:"repasse",k:`t:rp-${id}:e`,em:hoje()}}),null,"fin_extrato");
+  registrar("Registrou repasse da cobrança",null,`${tit} · creditado ${brl(cred)} · taxa ${brl(taxa)}`);o41UI.repF=null;rerender()}
+async function o41Estornar(id){const r0=o41.rep.find(x=>x.id===id);if(!r0)return;
+  if(!await escrever("rp-"+id,r=>r.delete(),null,"fin_transf"))return;
+  for(const k of["tx-","df-"])if(fin.lanc.some(l=>l.id===k+id))await escrever(k+id,r=>r.delete(),null,"fin_lanc");
+  for(const e of o41.ext.filter(e=>e.conc&&e.conc.k===`t:rp-${id}:e`))await escrever(e.id,r=>r.update({conc:null}),null,"fin_extrato");
+  await escrever(id,r=>r.delete(),"Repasse estornado: o valor voltou para o trânsito","fin_repasses");registrar("Estornou repasse da cobrança",null,id)}
+
+function o41RepHTML(c,ed){const T=o41Terceiros(c),R=o41Remessas(),rd=fin.cfg.repasseDesde,tr=o41Saldo(O41_TRANS);
+  const fs=o41.forn.filter(f=>f.ativo!==false).sort(porNome);
+  const ter=T.map(x=>{const f=x.fat,dc=x.dif==null?"":x.dif>0.009?`<span class="pill bad">associação cobre ${brl(x.dif)}</span>`:x.dif<-0.009?`<span class="pill ok">sobra ${brl(-x.dif)}</span>`:`<span class="pill ok">bate</span>`;
+    const form=o41UI.terc===x.k&&ed?`<tr class="o41-inl"><td colspan="7"><div class="o3-f"><label>Valor da fatura (R$) *<input id="o41-fv" type="number" step="0.01" value="${x.esp||""}"></label><label>Vencimento<input id="o41-fd" type="date" value="${c}-${pad2(Math.min(28,diaVenc()+10))}"></label>${fs.length?`<label>Fornecedor<select id="o41-ff"><option value="">—</option>${fs.map(y=>`<option value="${y.id}">${esc(y.nome)}</option>`).join("")}</select></label>`:""}<label class="full">Observação<input id="o41-fo" placeholder="Ex.: nº da fatura"></label></div>
+      <div class="actions" style="margin-top:10px"><button class="btn" data-o41fatok="${x.k}">Lançar como conta a pagar</button><button class="btn ghost" data-o41fat="">Cancelar</button></div></td></tr>`:"";
+    return `<tr><td>${esc(x.n)}<div class="rank">${x.qt} ${o34Pl(x.qt,"cobrança","cobranças")}</div></td><td class="num">${brl(x.cob)}</td><td class="num">${brl(x.rec)}</td><td class="num">${brl(x.esp)}</td><td class="num">${f?`<button class="lnk" data-lanc="${f.id}">${brl(f.valor)}</button><div class="rank">${f.status==="pago"?"paga em "+fmtData(f.pagoEm):"vence "+fmtData(f.venc)}</div>`:"—"}</td><td>${dc}</td><td class="num">${!f&&ed?`<button class="btn sm" data-o41fat="${x.k}">Lançar fatura</button>`:""}</td></tr>${form}`}).join("");
+  const rem=R.map(x=>{const rp=x.rep,id=x.r.id;const sit=rp?`<span class="pill ok">creditado</span><div class="rank">${fmtData(rp.data)} · ${esc(o41NomeC(rp.conta))}${Math.abs(rp.diferenca)>=0.01?` · diferença ${brlSinal(rp.diferenca)}`:""}</div>`:x.trans?(x.bruto>0?`<span class="pill warn">aguardando crédito</span>`:`<span class="pill neutral">nada descontado</span>`):`<span class="pill neutral">antes do controle</span>`;
+    const F=o41UI.repF&&o41UI.repF.id===id&&ed?`<tr class="o41-inl"><td colspan="6"><div class="o3-f"><label>Data do crédito<input id="o41-rd" type="date" value="${esc(o41UI.repF.data||hoje())}"></label><label>Conta<select id="o41-rc">${o41ContasOpts(o41UI.repF.conta||(o41Contas().find(y=>y.principal)||{}).id)}${o41Contas()[0].virtual?`<option value="${O41_PRINC}" selected>Conta principal</option>`:""}</select></label><label>Taxa administrativa (R$)<input id="o41-rt" type="number" step="0.01" value="${x.taxa}"></label><label>Valor creditado (R$) *<input id="o41-rv" type="number" step="0.01" value="${o41UI.repF.valor??o41R(x.bruto-x.taxa)}"></label></div>
+      <p class="rank" style="margin:8px 0 0">Descontado ${brl(x.bruto)} − taxa = esperado ${brl(o41R(x.bruto-x.taxa))}. Se o valor creditado for diferente, a diferença vira um lançamento separado.</p>
+      <div class="actions" style="margin-top:10px"><button class="btn" data-o41repok="${id}">Registrar crédito</button><button class="btn ghost" data-o41repf="">Cancelar</button></div></td></tr>`:"";
+    return `<tr><td>${esc(o41TitRem(x.r))}<div class="rank">retorno lido em ${fmtData(String(x.r.retorno.lidoEm).slice(0,10))}${x.r.retorno.simulado?" · simulação":""}</div></td><td class="num">${brl(x.bruto)}<div class="rank">${x.n} ${o34Pl(x.n,"linha","linhas")}</div></td><td class="num">${brl(rp?rp.taxa:x.taxa)}</td><td class="num">${brl(rp?rp.liquido:o41R(x.bruto-x.taxa))}${rp?`<div class="rank">creditado ${brl(rp.creditado)}</div>`:""}</td><td>${sit}</td><td class="num">${ed&&!rp&&x.trans&&x.bruto>0?`<button class="btn sm" data-o41repf="${id}">Registrar crédito</button>`:""}${ed&&rp?`<button class="btn ghost sm" data-o41repx="${id}">Estornar</button>`:""}</td></tr>${F}`}).join("");
+  return `<div class="panel"><div class="serv-h"><div><h3 style="margin:0">Operadoras e fornecedores · ${nomeMes(c)}</h3><p class="rank" style="margin:2px 0 0">O que os associados pagam de plano, cartão, telefonia e vales é dinheiro de terceiros: a associação recebe e repassa. Lance aqui a fatura de cada um para o caixa não ficar inflado.</p></div></div>
+    <div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>Terceiro</th><th class="num">Cobrado</th><th class="num">Recebido</th><th class="num">Esperado</th><th class="num">Fatura</th><th>Diferença</th><th></th></tr></thead><tbody>${ter||`<tr><td colspan="7" style="color:var(--muted)">Nenhuma cobrança de plano, cartão, telefonia ou vale em ${nomeMes(c)}.</td></tr>`}</tbody></table></div>
+    <p class="sample">Esperado: o próprio valor cobrado, menos na telefonia, que usa o custo da linha. A fatura entra como despesa na categoria Repasse a operadoras, e o resumo mostra o resultado sem esse dinheiro.</p></div>
+  <div class="panel" style="margin-top:14px"><div class="serv-h"><div><h3 style="margin:0">Folha e débito em conta</h3><p class="rank" style="margin:2px 0 0">${rd?`Desde ${nomeMes(rd)}, o que o retorno baixa fica em trânsito até o órgão ou o banco repassar. Em trânsito agora: <b>${brlSinal(tr)}</b>.`:"O controle de trânsito está desligado: o que o retorno baixa já conta como dinheiro na conta."}</p></div>${!rd&&ed?`<button class="btn sm" data-o41ligatr>Ligar a partir de ${nomeMes(hoje().slice(0,7))}</button>`:""}</div>
+    <div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>Remessa</th><th class="num">Descontado</th><th class="num">Taxa</th><th class="num">Líquido esperado</th><th>Situação</th><th></th></tr></thead><tbody>${rem||`<tr><td colspan="6" style="color:var(--muted)">Nenhuma remessa com retorno lido. O retorno é lido em Cobrança.</td></tr>`}</tbody></table></div>
+    <p class="sample">A taxa vem do tipo de contrato de cada linha da remessa. Sem taxa na linha, usa o percentual de Ajustes (${String(+fin.cfg.taxaFolhaPct||0).replace(".",",")}%, provisório).</p></div>`}
+
+/* ---------- story 4 · conferência com o extrato do banco (arquivo hoje, API depois) ---------- */
+function o41LerOFX(t){return t.split(/<STMTTRN>/i).slice(1).map(b=>b.split(/<\/STMTTRN>/i)[0]).map(b=>{const g=k=>{const m=b.match(new RegExp("<"+k+">([^<\\r\\n]*)","i"));return m?m[1].trim():""};const d=g("DTPOSTED");if(!d)return null;
+  return{data:`${d.slice(0,4)}-${d.slice(4,6)}-${d.slice(6,8)}`,valor:o41R(parseFloat(g("TRNAMT").replace(",","."))),desc:g("MEMO")||g("NAME")||g("TRNTYPE"),fitid:g("FITID")}}).filter(x=>x&&x.valor)}
+function o41LerTab(rows){const nm=s=>String(s||"").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"").trim();
+  const h=rows.findIndex(r=>r.some(c=>/^data/.test(nm(c)))&&r.some(c=>/valor|credito|debito/.test(nm(c))));if(h<0)throw{msg:"Não achei as colunas Data e Valor no arquivo."};
+  const H=rows[h].map(nm),ix=re=>H.findIndex(c=>re.test(c)),iD=ix(/^data/),iH=ix(/hist|desc|lanc|memo|detalhe/),iV=ix(/^valor/),iC=ix(/credito/),iB=ix(/debito/),iF=ix(/^doc|document|ident|fitid/);
+  return rows.slice(h+1).map(r=>{const data=o41Data(r[iD]);if(!data)return null;const v=iV>=0?o41Num(r[iV]):o41Num(r[iC])-Math.abs(o41Num(r[iB]));return{data,valor:o41R(v),desc:String(iH>=0?r[iH]:"").trim(),fitid:iF>=0?String(r[iF]).trim():""}}).filter(x=>x&&x.valor)}
+async function o41LerExtrato(f){const conta=o41UI.extConta||(o41Contas()[0]||{}).id;if(!f)return;if(f.size>5*1024*1024)return toast("Arquivo maior que 5 MB.");o41UI.lendo=true;rerender();
+  try{const ini=await f.slice(0,4000).text();let l;if(/\.ofx$/i.test(f.name)||/<OFX>|<STMTTRN>/i.test(ini))l=o41LerOFX(await f.text());else l=o41LerTab(await o39LerLinhas(f));
+    if(!l.length)throw{msg:"Nenhuma movimentação encontrada no arquivo."};o41PrevExt(conta,l,f.name)}catch(e){toast(e&&e.msg||"Não consegui ler o arquivo. Use OFX ou CSV com Data, Histórico e Valor.")}
+  o41UI.lendo=false;rerender()}
+function o41PrevExt(conta,l,origem){const cont={},ja=new Set(o41.ext.map(e=>e.id));
+  const linhas=l.map(x=>{const base=`${x.data}|${x.valor}|${x.desc}`;cont[base]=(cont[base]||0)+1;return Object.assign({id:"ex-"+o41Slug(conta).slice(0,12)+"-"+(x.fitid?o41Slug(x.fitid).slice(0,40):o41Hash(base+"|"+cont[base]))},x)});
+  o41UI.extImp={conta,origem,novas:linhas.filter(x=>!ja.has(x.id)),rep:linhas.filter(x=>ja.has(x.id)).length}}
+async function o41GravarExt(){const P=o41UI.extImp;if(!P)return;const imp=Date.now().toString(36);let n=0;o41UI.extImp=null;
+  for(const x of P.novas)if(await escrever(x.id,r=>r.set({conta:P.conta,data:x.data,valor:x.valor,desc:x.desc,fitid:x.fitid||"",importId:imp,origem:P.origem,conc:null,em:new Date().toISOString()}),null,"fin_extrato"))n++;
+  toast(`${n} ${o34Pl(n,"linha importada","linhas importadas")}`);registrar("Importou extrato bancário",null,`${o41NomeC(P.conta)} · ${n} linhas`);
+  setTimeout(()=>o41AutoConc(P.conta,true),250)}
+function o41Cands(e,usados){const d0=new Date(e.data+"T12:00");return o41Movs().filter(m=>m.conta===e.conta&&Math.abs(m.valor-e.valor)<0.005&&!usados.has(m.k)).map(m=>({m,dd:Math.abs((new Date(m.data+"T12:00")-d0)/864e5)})).sort((a,b)=>a.dd-b.dd)}
+async function o41AutoConc(conta,silencioso){const usados=o41ConcSet(),pend=o41.ext.filter(e=>e.conta===conta&&!e.conc).sort((a,b)=>a.data.localeCompare(b.data));let n=0;
+  for(const e of pend){const c=o41Cands(e,usados).filter(x=>x.dd<=3)[0];if(!c)continue;usados.add(c.m.k);if(await escrever(e.id,r=>r.update({conc:{tipo:"mov",k:c.m.k,em:hoje(),auto:true}}),null,"fin_extrato"))n++}
+  if(n||!silencioso)toast(n?`${n} ${o34Pl(n,"linha conferida","linhas conferidas")} automaticamente`:"Nenhuma linha nova bateu com os movimentos da conta.");rerender()}
+async function o41BuscarAPI(conta){const I=(o41.integ||{}).extrato||{};
+  if(!I.ativo)return toast("A integração com a API do banco ainda não foi configurada. Use o arquivo OFX ou CSV por enquanto (Ajustes › Integrações).");
+  const ct=o41.contas.find(x=>x.id===conta)||{},c=finUI.mes;
+  try{const r=await fetch(`${O41_INTEG.extrato.url}?agencia=${encodeURIComponent(ct.agencia||"")}&conta=${encodeURIComponent(ct.numero||"")}&de=${c}-01&ate=${o41Fim(c)}`,{headers:{"x-envio-token":o41Token()}});
+    if(r.status===501)return toast("O servidor ainda não tem as credenciais do banco.");if(!r.ok)throw 0;const d=await r.json();
+    o41PrevExt(conta,(d.linhas||[]).map(x=>({data:o41Data(x.data),valor:o41R(x.valor),desc:String(x.desc||""),fitid:String(x.fitid||"")})).filter(x=>x.data&&x.valor),"API do banco");rerender()}
+  catch{toast("Não foi possível falar com o servidor do banco agora.")}}
+function o41ConcHTML(c,ed){const cs=o41Contas().filter(x=>!x.virtual);
+  if(!cs.length)return `<div class="panel empty"><b>Cadastre as contas da associação primeiro.</b><span>A conferência compara o extrato de cada conta do banco com o que foi lançado nela.</span><button class="btn" data-finaba="contas">Ir para Contas e extrato</button></div>`;
+  const conta=o41UI.extConta&&cs.some(x=>x.id===o41UI.extConta)?o41UI.extConta:cs[0].id,P=o41UI.extImp,mv=o41Movs(),byK=Object.fromEntries(mv.map(m=>[m.k,m])),usados=o41ConcSet();
+  const L=o41.ext.filter(e=>e.conta===conta&&String(e.data).slice(0,7)===c).sort((a,b)=>a.data.localeCompare(b.data)||a.valor-b.valor);
+  const inf=informados(),pendR=o41RepPend(),I=(o41.integ||{}).extrato||{};
+  const nC=L.filter(e=>e.conc&&e.conc.tipo!=="ignorado").length,nI=L.filter(e=>e.conc&&e.conc.tipo==="ignorado").length,nP=L.length-nC-nI;
+  const linha=e=>{let sit,ac="";
+    if(e.conc){const m=byK[e.conc.k];sit=e.conc.tipo==="ignorado"?`<span class="pill neutral">ignorada</span>`:`<span class="pill ok">conferida</span><div class="rank">${m?esc(m.desc):e.conc.tipo==="repasse"?"repasse registrado":"movimento apagado"}${e.conc.auto?" · automático":""}</div>`;if(ed)ac=`<button class="btn ghost sm" data-o41cdes="${e.id}">Desfazer</button>`}
+    else{sit=`<span class="pill warn">sem par</span>`;const cd=o41Cands(e,usados).slice(0,3);
+      const sug=[...cd.map(x=>`<button class="btn ghost sm" data-o41cvinc="${e.id}|${x.m.k}">É: ${esc(String(x.m.desc).slice(0,40))} (${fmtData(x.m.data)})</button>`),
+        ...(e.valor>0?inf.filter(i=>Math.abs(+i.valor-e.valor)<0.005).slice(0,2).map(i=>`<button class="btn sm" data-o41cpix="${e.id}|${i.comp}|${i.id}">Confirmar PIX de ${esc(String(i.nome).split(" ")[0])}</button>`):[]),
+        ...(e.valor>0?pendR.filter(x=>Math.abs(o41R(x.bruto-x.taxa)-e.valor)<=Math.max(1,e.valor*0.01)).map(x=>`<button class="btn sm" data-o41crep="${e.id}|${x.r.id}">É o repasse ${esc(o41TitRem(x.r))}</button>`):[])];
+      if(ed)ac=sug.join(" ")+` <button class="btn ghost sm" data-o41clanc="${e.id}">Criar lançamento</button> <button class="btn ghost sm" data-o41cign="${e.id}">Ignorar</button>`}
+    const F=o41UI.extLanc===e.id&&ed?`<tr class="o41-inl"><td colspan="4"><div class="o3-f"><label class="full">Descrição<input id="o41-eld" value="${esc(e.desc)}"></label><label>Categoria<select id="o41-elc">${opts(e.valor<0?CAT_OUT:CAT_IN,e.valor<0?"Tarifas e taxas bancárias":"Outras receitas")}</select></label></div><div class="actions" style="margin-top:10px"><button class="btn" data-o41clancok="${e.id}">Lançar ${e.valor<0?"despesa":"entrada"} já conferida</button><button class="btn ghost" data-o41clanc="">Cancelar</button></div></td></tr>`:"";
+    return `<tr><td class="mono">${fmtData(e.data)}</td><td>${esc(e.desc||"—")}<div class="rank">${sit}</div></td><td class="num ${e.valor<0?"neg":""}">${brlSinal(e.valor)}</td><td class="num o41-acs">${ac}</td></tr>${F}`};
+  return `<div class="panel"><div class="serv-h"><div><h3 style="margin:0">Conferir com o extrato do banco</h3><p class="rank" style="margin:2px 0 0">Importe o extrato da conta. Cada linha é casada com um movimento da mesma conta com o mesmo valor e até 3 dias de diferença.</p></div></div>
+    <div class="o3-f" style="margin-top:10px"><label>Conta<select id="o41-ec">${cs.map(x=>`<option value="${x.id}" ${x.id===conta?"selected":""}>${esc(x.nome)}</option>`).join("")}</select></label>
+    ${ed?`<div class="actions" style="align-self:end"><label class="btn" style="cursor:pointer">${o41UI.lendo?"Lendo…":"Importar extrato (OFX ou CSV)"}<input type="file" hidden accept=".ofx,.csv,.txt,.xlsx,.xls" data-o41ext></label><button class="btn ghost" data-o41api>Buscar pela API do banco${I.ativo?"":" (aguardando)"}</button><button class="btn ghost" data-o41auto>Conferir automaticamente</button></div>`:""}</div></div>
+  ${P?`<div class="panel o41-form" style="margin-top:14px"><h3>Prévia · ${esc(o41NomeC(P.conta))} · ${esc(P.origem)}</h3><p class="rank" style="margin:0 0 8px">${P.novas.length} ${o34Pl(P.novas.length,"linha nova","linhas novas")}${P.rep?` · ${P.rep} já importada${P.rep>1?"s":""} antes (ignorada${P.rep>1?"s":""})`:""} · entradas ${brl(soma(P.novas.filter(x=>x.valor>0)))} · saídas ${brl(-soma(P.novas.filter(x=>x.valor<0)))}</p>
+    <div class="list">${P.novas.slice(0,20).map(x=>`<div class="tile"><span>${fmtData(x.data)} · ${esc(x.desc||"—")}</span><b class="mono ${x.valor<0?"neg":""}">${brlSinal(x.valor)}</b></div>`).join("")}</div>${P.novas.length>20?`<p class="rank">e mais ${P.novas.length-20}.</p>`:""}
+    <div class="actions" style="margin-top:12px"><button class="btn" data-o41extok ${P.novas.length?"":"disabled"}>Gravar e conferir</button><button class="btn ghost" data-o41extx>Descartar</button></div></div>`:""}
+  <div class="panel" style="margin-top:14px"><div class="serv-h"><div><h3 style="margin:0">Extrato de ${nomeMes(c)} · ${esc(o41NomeC(conta))}</h3><p class="rank" style="margin:2px 0 0">${L.length?`${nC} ${o34Pl(nC,"conferida","conferidas")} · ${nP} sem par · ${nI} ${o34Pl(nI,"ignorada","ignoradas")}`:"Nenhuma linha importada neste mês."}</p></div></div>
+    ${L.length?`<div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>Data</th><th>Histórico do banco</th><th class="num">Valor</th><th></th></tr></thead><tbody>${L.map(linha).join("")}</tbody></table></div>`:""}</div>`}
+async function o41ConcLanc(eid){const e=o41.ext.find(x=>x.id===eid);if(!e)return;const id=db.collection("fin_lanc").doc().id,d=$("#o41-eld").value.trim()||e.desc||"Lançamento do extrato";
+  if(await escrever(id,r=>r.set({tipo:e.valor<0?"saida":"entrada",desc:d,cat:$("#o41-elc").value,valor:Math.abs(e.valor),venc:e.data,comp:e.data.slice(0,7),status:"pago",pagoEm:e.data,forma:"Transferência",conta:e.conta,obs:"Criado a partir do extrato do banco",origem:"extrato",criadoEm:new Date().toISOString()}),null,"fin_lanc")){
+    await escrever(eid,r=>r.update({conc:{tipo:"lanc",k:"l:"+id,em:hoje()}}),"Lançamento criado e conferido","fin_extrato");o41UI.extLanc=null;rerender()}}
+async function o41ConcPix(eid,comp,iid){const e=o41.ext.find(x=>x.id===eid);if(!e)return;
+  if(await escrever(comp,r=>r.update({itens:{[iid]:{status:"pago",pagoEm:e.data,pagForma:"PIX",conta:e.conta,recusa:null}}}),null,"fin_mens")){
+    await escrever(eid,r=>r.update({conc:{tipo:"mov",k:`m:${comp}:${iid}`,em:hoje()}}),"PIX confirmado e conferido","fin_extrato");registrar("Confirmou PIX pelo extrato",null,comp)}}
+
+/* ---------- story 5 · categorias, fornecedores e despesa completa ---------- */
+formLanc=function(id,tipo){
+  const x=id?fin.lanc.find(l=>l.id===id):null;if(id&&!x)return;tipo=x?x.tipo:tipo;
+  const ed=editavel(),ent=tipo==="entrada",cats=ent?CAT_IN:CAT_OUT,lim=+fin.cfg.aprovarAcima||0;
+  const v=x||{venc:finUI.mes===hoje().slice(0,7)?hoje():finUI.mes+"-"+pad2(diaVenc()),status:"aberto",forma:"PIX",cat:ent?"Aluguel do salão":cats[0]};
+  const catL=!v.cat||cats.includes(v.cat)?cats:[v.cat,...cats],ap=v.aprov,trav=ap&&ap.st!=="aprovada";
+  const fs=o41.forn.filter(f=>f.ativo!==false||f.id===v.fornecedorId).sort(porNome);
+  const apTxt=ap?(ap.st==="pendente"?`Aguardando aprovação da diretoria. Enquanto isso, não pode ser paga.`:ap.st==="aprovada"?`Aprovada em ${fmtData(ap.em)}${ap.porNome?" por "+esc(ap.porNome):""}.`:`Recusada em ${fmtData(ap.em)}${ap.motivo?": "+esc(ap.motivo):""}.`):"";
+  aberto={tipo:"lanc",id};
+  gaveta(x?(ent?"Editar entrada":"Editar despesa"):(ent?"Nova entrada":"Nova despesa"),"Financeiro",
+  `<form class="form" id="flanc" novalidate>
+   <label class="full" for="l-desc">Descrição *<input id="l-desc" value="${esc(v.desc||"")}" placeholder="${ent?"Ex.: Aluguel do salão para festa":"Ex.: Conserto do portão do clube"}" required><span class="err" id="e-desc"></span></label>
+   <label for="l-cat">Categoria<select id="l-cat">${opts(catL,v.cat)}</select></label>
+   <label for="l-valor">${x?"Valor":"Valor total"} (R$) *<input id="l-valor" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(v.valor||"")}" placeholder="0,00"><span class="err" id="e-valor"></span></label>
+   <label for="l-venc">Vencimento *<input id="l-venc" type="date" value="${esc(v.venc||"")}"><span class="err" id="e-venc"></span></label>
+   ${!x?`<label for="l-parc">Parcelas<input id="l-parc" type="number" min="1" max="60" value="1"></label>`:""}
+   ${!ent?`<label for="l-forn">Fornecedor<select id="l-forn"><option value="">— nenhum —</option>${fs.map(f=>`<option value="${f.id}" ${f.id===v.fornecedorId?"selected":""}>${esc(f.nome)}</option>`).join("")}</select></label>`:""}
+   <label for="l-area">Área<select id="l-area"><option value="">—</option>${o41Areas().map(a=>`<option ${a===v.area?"selected":""}>${esc(a)}</option>`).join("")}</select></label>
+   <label for="l-st">Situação<select id="l-st"><option value="aberto" ${v.status!=="pago"?"selected":""}>Em aberto</option><option value="pago" ${v.status==="pago"?"selected":""} ${trav?"disabled":""}>${ent?"Recebida":"Paga"}</option></select></label>
+   <label for="l-pago">Data do ${ent?"recebimento":"pagamento"}<input id="l-pago" type="date" value="${esc(v.pagoEm||"")}"></label>
+   <label for="l-forma">Forma<select id="l-forma">${opts(FORMAS,v.forma||"PIX")}</select></label>
+   <label for="l-conta">Conta<select id="l-conta">${o41ContasOpts(v.conta||"","Pela forma de pagamento")}</select></label>
+   ${v.anexo?`<p class="full" style="margin:0">Anexo: <button type="button" class="lnk" data-o41anexo="${id}">${esc(v.anexo.nome||"abrir arquivo")}</button></p>`:""}
+   ${ed?`<label class="full" for="l-anexo">${v.anexo?"Trocar o anexo":"Anexar nota fiscal ou comprovante"} (PDF ou imagem, até 10 MB)<input id="l-anexo" type="file" accept="application/pdf,image/*"></label>`:""}
+   <label class="full" for="l-obs">Observações<textarea id="l-obs" rows="2">${esc(v.obs||"")}</textarea></label>
+   ${x&&x.parc?`<p class="full rank" style="margin:0">Parcela ${x.parc.n} de ${x.parc.de}.</p>`:""}
+   ${x&&x.origem==="fixa"?`<p class="full rank" style="margin:0">Lançada a partir de uma despesa fixa. Mudar aqui altera só este mês.</p>`:""}
+   ${ap?`<div class="full callout">${apTxt}</div>`:!ent&&lim>0?`<p class="full rank" style="margin:0">Despesas acima de ${brl(lim)} precisam da aprovação da diretoria antes do pagamento.</p>`:""}
+   ${ed&&ap&&ap.st==="pendente"&&o41Aprova()?`<div class="full inline"><input id="l-apmot" placeholder="Motivo, se recusar" style="flex:1;min-width:150px"><button class="btn" type="button" data-o41aprova="${id}">Aprovar</button><button class="btn ghost" type="button" data-o41recusa="${id}">Recusar</button></div>`:""}
+   ${ed?`<div class="full actions"><button class="btn" type="submit" id="l-salvar">Salvar</button><button class="btn ghost" type="button" data-fechar>Cancelar</button>${x&&x.tipo==="entrada"&&x.status==="pago"?`<button class="btn ghost" type="button" data-o41rec="l:${id}">Recibo</button>`:""}${x?`<button class="btn ghost" type="button" id="l-exc" style="margin-left:auto">Excluir</button>`:""}</div><div class="full" id="l-conf"></div>`:""}
+  </form>`);
+  if(!ed){document.querySelectorAll("#flanc input,#flanc select,#flanc textarea").forEach(i=>i.disabled=true);return}
+  $("#l-desc").focus();
+  $("#l-exc")?.addEventListener("click",()=>{$("#l-conf").innerHTML=`<div class="inline bad"><span>Excluir este lançamento? Isso não pode ser desfeito.</span><button class="btn danger" type="button" id="l-conf-exc">Excluir de vez</button></div>`;
+    $("#l-conf-exc").addEventListener("click",async()=>{if(await escrever(id,r=>r.delete(),"Lançamento excluído","fin_lanc"))fecharGaveta()})});
+  $("#flanc").addEventListener("submit",async e=>{e.preventDefault();
+    const desc=$("#l-desc").value.trim(),valor=parseFloat($("#l-valor").value),venc=$("#l-venc").value,err={};
+    if(!desc)err.desc="Informe a descrição.";if(!(valor>0))err.valor="Informe um valor maior que zero.";if(!venc)err.venc="Informe o vencimento.";
+    ["desc","valor","venc"].forEach(k=>{$("#e-"+k).textContent=err[k]||"";$("#l-"+k).setAttribute("aria-invalid",err[k]?"true":"false")});
+    if(Object.keys(err).length){$("#l-"+Object.keys(err)[0]).focus();return}
+    const precisa=!ent&&lim>0&&valor>lim&&(!x||!x.aprov||x.aprov.st!=="aprovada")&&!(x&&["repasse","taxa","repasse-dif","fixa","indicacao"].includes(x.origem));
+    let pago=$("#l-st").value==="pago";if(precisa&&pago){toast("Esta despesa precisa da aprovação da diretoria antes de ser paga. Ela foi salva em aberto.");pago=false}
+    const f=$("#l-anexo")&&$("#l-anexo").files[0];let anexo;
+    $("#l-salvar").disabled=true;
+    if(f){if(f.size>10*1024*1024){toast("Arquivo maior que 10 MB.");$("#l-salvar").disabled=false;return}
+      if(!assets){toast("O envio de arquivos não está disponível nesta visualização. O lançamento foi salvo sem o anexo.")}
+      else try{const r=await assets.upload(f);anexo={assetId:r.id,url:r.url,ct:r.contentType||f.type,nome:f.name}}catch{toast("Não foi possível enviar o anexo.");$("#l-salvar").disabled=false;return}}
+    const dados={tipo,desc,cat:$("#l-cat").value,valor:Math.round(valor*100)/100,venc,comp:venc.slice(0,7),status:pago?"pago":"aberto",pagoEm:pago?($("#l-pago").value||hoje()):null,forma:$("#l-forma").value,obs:$("#l-obs").value.trim(),conta:$("#l-conta").value||null,area:$("#l-area").value||null,fornecedorId:($("#l-forn")||{}).value||null};
+    if(anexo)dados.anexo=anexo;if(precisa&&!(x&&x.aprov))dados.aprov={st:"pendente",em:hoje()};
+    const n=x?1:Math.max(1,Math.min(60,parseInt(($("#l-parc")||{}).value)||1));
+    if(x){const ok=await escrever(id,r=>r.update(dados),"Lançamento salvo","fin_lanc");if(ok)fecharGaveta();else $("#l-salvar").disabled=false;return}
+    const nid=db.collection("fin_lanc").doc().id,base={origem:"avulso",criadoEm:new Date().toISOString(),...o35Autor()};
+    if(n===1){const ok=await escrever(nid,r=>r.set(Object.assign(dados,base)),(ent?"Entrada lançada":"Despesa lançada")+(dados.comp!==finUI.mes?` em ${nomeMes(dados.comp)}`:"")+(dados.aprov?" · aguardando aprovação":""),"fin_lanc");if(ok)fecharGaveta();else $("#l-salvar").disabled=false;return}
+    const ps=o2Parcelas(dados.valor,n,venc);let ok=0;
+    for(const p of ps)if(await escrever(`${nid}-p${p.n}`,r=>r.set(Object.assign({},dados,base,{desc:`${desc} (${p.n}/${n})`,valor:p.valor,venc:p.venc,comp:p.venc.slice(0,7),status:p.n===1&&pago?"pago":"aberto",pagoEm:p.n===1&&pago?dados.pagoEm:null,parc:{n:p.n,de:n,grupo:nid}})),null,"fin_lanc"))ok++;
+    toast(`${ok} parcelas lançadas${dados.aprov?" · aguardando aprovação":""}`);if(ok)fecharGaveta();else $("#l-salvar").disabled=false});
+};
+async function o41Aprovar(id,sim){const x=fin.lanc.find(l=>l.id===id);if(!x)return;const mot=(($("#l-apmot")||{}).value||"").trim();if(!sim&&!mot)return toast("Escreva o motivo da recusa.");
+  const grupo=x.parc&&x.parc.grupo,alvo=grupo?fin.lanc.filter(l=>l.parc&&l.parc.grupo===grupo&&l.aprov&&l.aprov.st==="pendente"):[x],au=o35Autor();
+  for(const l of alvo)await escrever(l.id,r=>r.update({aprov:{st:sim?"aprovada":"recusada",em:hoje(),motivo:sim?"":mot,...au}}),null,"fin_lanc");
+  toast(sim?(alvo.length>1?`${alvo.length} parcelas aprovadas`:"Despesa aprovada"):"Despesa recusada");registrar(sim?"Aprovou despesa":"Recusou despesa",null,`${x.desc} · ${brl(x.valor)}${sim?"":" · "+mot}`);fecharGaveta()}
+const o41StAp=l=>l.aprov&&l.aprov.st!=="aprovada"?(l.aprov.st==="pendente"?`<span class="pill warn">aguardando aprovação</span>`:`<span class="pill bad">recusada</span>`):"";
+finLanc=function(c,t,ed){const tp=finUI.tipo,rows=t.l.filter(x=>!tp||x.tipo===tp).sort((a,b)=>String(a.venc).localeCompare(String(b.venc))),ap=t.l.filter(l=>l.aprov&&l.aprov.st==="pendente");
+  const fn=id=>{const f=o41.forn.find(y=>y.id===id);return f?f.nome:""};
+  return `<div class="grid kpis"><div class="kpi"><small>Outras entradas no mês</small><strong>${brl(soma(t.ent))}</strong><em>${brl(soma(t.ePagas))} já recebido</em></div><div class="kpi"><small>Despesas do mês</small><strong>${brl(soma(t.sai))}</strong><em>${brl(soma(t.sPagas))} já pago · ${brl(t.aPagar)} a pagar</em></div>${ap.length?`<div class="kpi"><small>Aguardando aprovação</small><strong>${ap.length}</strong><em>${brl(soma(ap))}${o41Aprova()?" · clique para aprovar":""}</em></div>`:""}</div>
+  <div class="toolbar" style="margin-top:14px"><select id="ltipo" aria-label="Tipo">${[["","Entradas e despesas"],["entrada","Só entradas"],["saida","Só despesas"]].map(([v,n])=>`<option value="${v}" ${v===tp?"selected":""}>${n}</option>`).join("")}</select><span style="flex:1"></span>${ed?`<button class="btn ghost" data-novolanc="entrada">+ Entrada</button><button class="btn" data-novolanc="saida">+ Despesa</button>`:""}</div>
+  <div class="tablewrap"><table><thead><tr><th>Vencimento</th><th>Descrição</th><th>Conta</th><th class="num">Valor</th><th>Situação</th><th></th></tr></thead><tbody>${rows.map(x=>{const s=stLanc(x),trav=x.aprov&&x.aprov.st!=="aprovada";
+    return`<tr data-lanc="${x.id}" tabindex="0"><td class="mono">${fmtData(x.venc)}</td><td>${esc(x.desc)}<div class="rank">${[x.cat,x.fornecedorId&&fn(x.fornecedorId),x.area,x.origem==="fixa"&&"despesa fixa",x.anexo&&"📎 anexo"].filter(Boolean).map(esc).join(" · ")}</div></td><td>${x.status==="pago"?esc(o41NomeC(o41ContaDe(x.forma,x.comp,x.conta))):`<span class="rank">${esc(x.forma||"")}</span>`}</td><td class="num">${x.tipo==="entrada"?"+":"−"} ${brl(x.valor)}</td><td><span class="pill ${stCls[s]||"neutral"}">${s}</span> ${o41StAp(x)}${x.pagoEm?`<div class="rank">em ${fmtData(x.pagoEm)}</div>`:""}</td>
+      <td class="num">${ed?(x.status==="pago"?`${x.tipo==="entrada"?`<button class="btn ghost sm" data-o41rec="l:${x.id}">Recibo</button> `:""}<button class="btn ghost sm" data-ldesfaz="${x.id}">Desfazer</button>`:trav?(o41Aprova()&&x.aprov.st==="pendente"?`<button class="btn sm" data-lanc="${x.id}">Aprovar</button>`:""):`<button class="btn sm" data-lpagar="${x.id}">${x.tipo==="entrada"?"Receber":"Pagar"}</button>`):""}</td></tr>`}).join("")||`<tr><td colspan="6" style="color:var(--muted)">Nenhum lançamento em ${nomeMes(c)}.${fin.fixas.some(f=>f.ativa!==false)?" As despesas fixas são lançadas na aba Despesas fixas.":""}</td></tr>`}</tbody></table></div>
+  <p class="sample">As mensalidades ficam na aba Mensalidades. Clique numa linha para editar, anexar a nota ou excluir. A conta é a da forma de pagamento, a não ser que você escolha outra.</p>`};
+{const base=finMens;finMens=function(c,t,ed){return base(c,t,ed).replace(/<button class="btn ghost" id="baixa-folha">[\s\S]*?<\/button>/,"").replace(/<button class="btn ghost sm" data-desfaz="([^"]+)">Desfazer<\/button>/g,`<button class="btn ghost sm" data-o41rec="m:${c}:$1">Recibo</button> $&`)
+  .replace(/"Baixar desconto em folha" marca de uma vez as que chegam pelo contracheque\./,"O desconto em folha e o débito em conta são baixados pelo arquivo de retorno, em Cobrança.")}}
+function o41FornHTML(ed){const l=o41.forn.slice().sort(porNome),F=o41UI.fEd,x=F&&F!=="novo"?o41.forn.find(y=>y.id===F):null,v=x||{ativo:true},ano=hoje().slice(0,4);
+  const pago=id=>soma(fin.lanc.filter(y=>y.fornecedorId===id&&y.status==="pago"&&String(y.pagoEm).startsWith(ano)));
+  return `<div class="panel" style="margin-top:14px"><div class="serv-h"><div><h3 style="margin:0">Fornecedores</h3><p class="rank" style="margin:2px 0 0">Quem recebe as despesas da associação. Aparecem no formulário de despesa e na fatura das operadoras.</p></div>${ed&&!F?`<button class="btn sm" data-o41fed="novo">+ Fornecedor</button>`:""}</div>
+   ${F?`<div class="o3-f" style="margin-top:10px"><label>Nome *<input id="o41-fn" value="${esc(v.nome||"")}"></label><label>CPF ou CNPJ<input id="o41-fdoc" value="${esc(v.doc||"")}" inputmode="numeric"></label><label>Contato<input id="o41-fct" value="${esc(v.contato||"")}"></label><label>Telefone<input id="o41-ftl" value="${esc(v.tel||"")}" inputmode="tel"></label><label>Chave PIX<input id="o41-fpx" value="${esc(v.pix||"")}"></label><label>Categoria padrão<select id="o41-fcat"><option value="">—</option>${CAT_OUT.map(k=>`<option ${k===v.cat?"selected":""}>${esc(k)}</option>`).join("")}</select></label><label class="o40-ck2"><input type="checkbox" id="o41-fat" ${v.ativo!==false?"checked":""}> Ativo</label></div>
+     <div class="actions" style="margin-top:10px"><button class="btn" data-o41fsalva="${F}">Salvar fornecedor</button><button class="btn ghost" data-o41fed="">Cancelar</button></div>`:""}
+   ${l.length?`<div class="tablewrap" style="margin-top:10px"><table class="mini"><thead><tr><th>Nome</th><th>CPF/CNPJ</th><th>Contato</th><th>Categoria</th><th class="num">Pago em ${ano}</th><th></th></tr></thead><tbody>${l.map(f=>`<tr><td>${esc(f.nome)}${f.ativo===false?` <span class="pill neutral">inativo</span>`:""}</td><td class="mono">${esc(f.doc||"")}</td><td>${esc([f.contato,f.tel].filter(Boolean).join(" · "))}</td><td>${esc(f.cat||"")}</td><td class="num">${brl(pago(f.id))}</td><td>${ed?`<button class="btn ghost sm" data-o41fed="${f.id}">Editar</button>`:""}</td></tr>`).join("")}</tbody></table></div>`:`<p class="rank" style="margin:10px 0 0">Nenhum fornecedor cadastrado.</p>`}</div>`}
+async function o41SalvarForn(id){const nome=$("#o41-fn").value.trim();if(!nome)return toast("Informe o nome do fornecedor.");const d={nome,doc:$("#o41-fdoc").value.trim(),contato:$("#o41-fct").value.trim(),tel:$("#o41-ftl").value.trim(),pix:$("#o41-fpx").value.trim(),cat:$("#o41-fcat").value,ativo:$("#o41-fat").checked};
+  const nid=id==="novo"?db.collection("fornecedores").doc().id:id;if(await escrever(nid,r=>id==="novo"?r.set(Object.assign(d,{criadoEm:new Date().toISOString()})):r.update(d),"Fornecedor salvo","fornecedores")){o41UI.fEd=null;rerender()}}
+
+/* ---------- story 6 · fechamento do mês (trava na gravação) ---------- */
+const o41Fechado=c=>!!(c&&o41.fech[c]&&o41.fech[c].fechado);
+function o41Bloq(col,id,fn){if(!Object.values(o41.fech).some(f=>f&&f.fechado))return"";
+  const fx=d=>!!d&&o41Fechado(String(d).slice(0,7)),msg=m=>`${nomeMes(String(m).slice(0,7))} está fechado. Peça ao administrador para reabrir o mês.`;
+  let cap=null;const fake={id,set:d=>{cap=d||{}},update:d=>{cap=d||{}},delete:()=>{cap={_del:1}},get:async()=>({exists:false,data:()=>({})})};
+  try{const p=fn(fake);if(p&&p.catch)p.catch(()=>{})}catch{}
+  if(col==="fin_mens"){const d=fin.mens[id],its=(cap&&cap.itens)||{};
+    for(const[k,v] of Object.entries(its)){const o=d&&d.itens&&d.itens[k];if(o&&o.status==="pago"&&fx(o.pagoEm))return msg(o.pagoEm);if(v&&fx(v.pagoEm))return msg(v.pagoEm);if(!o&&o41Fechado(id))return msg(id)}
+    if(cap&&cap._del&&o41Fechado(id))return msg(id);return""}
+  if(col==="fin_lanc"){const o=fin.lanc.find(x=>x.id===id);if(o&&o.status==="pago"&&fx(o.pagoEm))return msg(o.pagoEm);if(cap&&!cap._del&&fx(cap.pagoEm))return msg(cap.pagoEm);
+    if(!o&&cap&&!cap._del&&fx(cap.comp)&&cap.status!=="pago")return msg(cap.comp);if(o&&cap&&cap._del&&fx(o.comp))return msg(o.comp);return""}
+  if(col==="fin_transf"){const o=o41.transf.find(x=>x.id===id);if(o&&fx(o.data))return msg(o.data);if(cap&&!cap._del&&fx(cap.data))return msg(cap.data)}
+  return""}
+{const base=escrever;escrever=async function(id,fn,okMsg,col="associados"){if(col==="fin_mens"||col==="fin_lanc"||col==="fin_transf"){const b=o41Bloq(col,id,fn);if(b){toast(b);return false}}return base(id,fn,okMsg,col)}}
+function o41Check(c){const it=[],add=(ok,t,acao)=>it.push({ok,t,acao});
+  add(!!fin.mens[c],fin.mens[c]?"Mensalidades do mês geradas":"Mensalidades do mês ainda não geradas",["mensalidades","Ir para mensalidades"]);
+  const inf=informados().filter(i=>i.comp===c);add(!inf.length,inf.length?`${inf.length} ${o34Pl(inf.length,"PIX informado","PIX informados")} pelo app esperando conferência`:"PIX informados pelo app conferidos",["mensalidades","Conferir"]);
+  const rem=o2Rem.filter(r=>r.comp===c),sr=rem.filter(r=>!r.retorno);add(!sr.length,!rem.length?"Nenhuma remessa de cobrança no mês":sr.length?`${sr.length} ${o34Pl(sr.length,"remessa sem retorno lido","remessas sem retorno lido")}`:"Retornos das remessas lidos",sr.length?["cobranca","Ir para Cobrança"]:null);
+  const rp=o41Remessas().filter(x=>x.r.comp===c&&x.trans&&!x.rep&&x.bruto>0);add(!rp.length,rp.length?`${rp.length} ${o34Pl(rp.length,"repasse","repasses")} da folha ou do débito sem crédito registrado`:"Repasses da folha e do débito registrados",["repasses","Registrar"]);
+  const tc=o41Terceiros(c).filter(x=>x.cob>0&&!x.fat);add(!tc.length,tc.length?`${tc.length} ${o34Pl(tc.length,"fatura","faturas")} de operadora ou fornecedor sem lançar`:"Faturas das operadoras e fornecedores lançadas",["repasses","Lançar"]);
+  const em=o41.ext.filter(e=>String(e.data).slice(0,7)===c),ex=em.filter(e=>!e.conc);add(em.length>0&&!ex.length,!em.length?"Extrato do banco do mês ainda não importado":ex.length?`${ex.length} ${o34Pl(ex.length,"linha","linhas")} do extrato sem conferir`:"Extrato do banco conferido",["conciliacao","Conferir"]);
+  const ap=fin.lanc.filter(l=>l.comp===c&&l.aprov&&l.aprov.st==="pendente");add(!ap.length,ap.length?`${ap.length} ${o34Pl(ap.length,"despesa aguardando","despesas aguardando")} aprovação`:"Nenhuma despesa aguardando aprovação",["lancamentos","Ver"]);
+  return it}
+async function o41Fechar(c){const fim=o41Fim(c),saldos={};o41Contas().forEach(x=>saldos[x.id]={nome:x.nome,saldo:o41Saldo(x.id,fim)});const t=totaisMes(c),p=o41Proprio(c),ant=o41.fech[c]||{};
+  if(await escrever(c,r=>r.set({fechado:true,em:new Date().toISOString(),...o35Autor(),saldos,transito:o41Saldo(O41_TRANS,fim),totais:{recebido:t.recebido,pago:t.pago,resultado:t.resultado,proprio:p.res,aReceber:t.aReceber,aPagar:t.aPagar},pendencias:o41Check(c).filter(x=>!x.ok).map(x=>x.t),reaberturas:ant.reaberturas||[]}),`${nomeMes(c)} fechado`,"fin_fechamentos")){
+    registrar("Fechou o mês do financeiro",null,nomeMes(c));o41UI.fechConf=false;rerender()}}
+async function o41Reabrir(c){const m=(($("#o41-rm")||{}).value||"").trim();if(!m)return toast("Escreva o motivo da reabertura.");const f=o41.fech[c]||{};
+  if(await escrever(c,r=>r.update({fechado:false,reaberturas:[...(f.reaberturas||[]),{em:new Date().toISOString(),...o35Autor(),motivo:m}]}),`${nomeMes(c)} reaberto`,"fin_fechamentos")){registrar("Reabriu o mês do financeiro",null,`${nomeMes(c)} · ${m}`);o41UI.reab=false;rerender()}}
+function o41FechHTML(c,ed){const f=o41.fech[c],fx=o41Fechado(c),ck=o41Check(c),pend=ck.filter(x=>!x.ok),adm=papel()==="admin",fim=o41Fim(c);
+  const lista12=Object.values(o41.fech).filter(x=>x&&x.fechado).map(x=>x.id).sort().reverse().slice(0,12);
+  const sal=fx?Object.values(f.saldos||{}):o41Contas().map(x=>({nome:x.nome,saldo:o41Saldo(x.id,fim)}));const t=fx?f.totais||{}:totaisMes(c);
+  return `<div class="grid o40-2"><div class="panel"><h3>Conferência de ${nomeMes(c)}</h3><div class="o41-cks">${ck.map(x=>`<div class="o41-ck ${x.ok?"ok":"no"}"><i aria-hidden="true">${x.ok?"✓":"!"}</i><span>${esc(x.t)}</span>${!x.ok&&x.acao&&!fx?(x.acao[0]==="cobranca"?`<a class="btn ghost sm" href="#cobranca">${x.acao[1]}</a>`:`<button class="btn ghost sm" data-finaba="${x.acao[0]}">${x.acao[1]}</button>`):""}</div>`).join("")}</div>
+    ${fx?`<div class="callout" style="margin-top:14px">Fechado em ${fmtData(String(f.em).slice(0,10))}${f.porNome?" por "+esc(f.porNome):""}. Nada que entrou ou saiu neste mês pode ser alterado.${(f.pendencias||[]).length?` Fechado com ${f.pendencias.length} ${o34Pl(f.pendencias.length,"pendência","pendências")}.`:""}</div>
+      <div class="actions" style="margin-top:12px"><button class="btn ghost" data-o41pdf>Prestação de contas (PDF)</button>${ed&&adm&&!o41UI.reab?`<button class="btn ghost" data-o41reab="1">Reabrir o mês</button>`:""}</div>
+      ${o41UI.reab&&adm?`<div class="inline" style="margin-top:12px"><input id="o41-rm" placeholder="Motivo da reabertura (fica registrado)" style="flex:1;min-width:180px"><button class="btn danger" data-o41reabok>Reabrir</button><button class="btn ghost" data-o41reab="0">Cancelar</button></div>`:""}
+      ${ed&&!adm?`<p class="rank" style="margin:10px 0 0">Só o administrador reabre um mês fechado.</p>`:""}`
+    :ed?(o41UI.fechConf&&pend.length?`<div class="inline" style="margin-top:14px"><span>Ainda ${pend.length===1?"há 1 pendência":`há ${pend.length} pendências`}. Fechar mesmo assim?</span><button class="btn" data-o41fechok>Fechar ${mesSo(c)}</button><button class="btn ghost" data-o41fech="0">Voltar</button></div>`:`<div class="actions" style="margin-top:14px"><button class="btn" ${pend.length?"data-o41fech=\"1\"":"data-o41fechok"}>Fechar ${nomeMes(c)}</button></div>`):""}
+    ${(f&&f.reaberturas||[]).length?`<details class="saiba" style="margin-top:12px"><summary>Reaberturas (${f.reaberturas.length})</summary>${f.reaberturas.map(r=>`<p class="rank" style="margin:6px 0">${new Date(r.em).toLocaleString("pt-BR")}${r.porNome?" · "+esc(r.porNome):""}: ${esc(r.motivo)}</p>`).join("")}</details>`:""}</div>
+   <div class="panel"><h3>${fx?"Saldos gravados no fechamento":"Saldos no fim do mês"}</h3><div class="list">${sal.map(s=>`<div class="tile"><span>${esc(s.nome)}</span><b class="mono">${brlSinal(s.saldo)}</b></div>`).join("")}${(fx?Math.abs(f.transito||0):Math.abs(o41Saldo(O41_TRANS,fim)))>=0.01?`<div class="tile"><span>Em trânsito</span><b class="mono">${brlSinal(fx?f.transito:o41Saldo(O41_TRANS,fim))}</b></div>`:""}</div>
+    <dl class="dl" style="margin-top:12px"><dt>Recebido</dt><dd>${brl(t.recebido)}</dd><dt>Pago</dt><dd>${brl(t.pago)}</dd><dt>Resultado</dt><dd>${brlSinal(t.resultado)}</dd><dt>Sem o dinheiro de terceiros</dt><dd>${brlSinal(fx?(t.proprio||0):o41Proprio(c).res)}</dd></dl>
+    ${lista12.length?`<p class="rank" style="margin:12px 0 4px">Meses fechados</p><div class="o39-chips">${lista12.map(m=>`<button class="chip${m===c?" on":""}" data-o41irmes="${m}">${curtoMes(m)}</button>`).join("")}</div>`:""}</div></div>`}
+
+/* ---------- story 7 · painel, previsão, orçamento, recibo ---------- */
+function o41Prev(dias){const h=hoje(),ate=addDias(h,dias),saldo=saldoCaixa(),tr=o41Saldo(O41_TRANS);let ent=0,sai=0,mensF=0,fixF=0;
+  Object.values(fin.mens).forEach(d=>Object.values((d&&d.itens)||{}).forEach(i=>{if(i&&i.status!=="pago"&&i.status!=="acordo"&&(d.venc||"")>=h&&(d.venc||"")<=ate)ent+=+i.valor||0}));
+  fin.lanc.forEach(l=>{if(l.status==="pago"||l.status==="acordo")return;if(l.tipo==="entrada"){if(l.venc>=h&&l.venc<=ate)ent+=+l.valor||0}else if(l.venc<=ate&&!(l.aprov&&l.aprov.st==="recusada"))sai+=+l.valor||0});
+  for(let m=h.slice(0,7);m<=ate.slice(0,7);m=somaMes(m,1)){const vm=m+"-"+pad2(diaVenc());if(!fin.mens[m]&&vm>=h&&vm<=ate)mensF+=soma(elegiveis(),a=>a.mens);
+    fin.fixas.filter(f=>f.ativa!==false&&!fin.lanc.some(l=>l.id===`fx-${f.id}-${m}`)).forEach(f=>{const vf=m+"-"+pad2(Math.min(28,+f.dia||1));if(vf>=h&&vf<=ate)fixF+=+f.valor||0})}
+  return{dias,ate,saldo,tr,ent:o41R(ent),sai:o41R(sai),mensF:o41R(mensF),fixF:o41R(fixF),fim:o41R(saldo+tr+ent+mensF-sai-fixF)}}
+function o41PainelHTML(c,ed){
+  const ms=Array.from({length:12},(_,i)=>somaMes(c,i-11)).map(m=>{const t=totaisMes(m);return{m,e:t.recebido,s:t.pago,inad:t.it.length?Math.round(t.atraso.length/t.it.length*1000)/10:null}});
+  const mx=Math.max(1,...ms.flatMap(x=>[x.e,x.s])),ix=Math.max(1,...ms.map(x=>x.inad||0)),t=totaisMes(c);
+  const org={};t.mPagas.forEach(i=>{const k="Mensalidades · "+(i.pagForma||i.forma||"outra");org[k]=(org[k]||0)+(+i.valor||0)});t.ePagas.forEach(l=>{org[l.cat]=(org[l.cat]||0)+(+l.valor||0)});
+  const oa=Object.entries(org).sort((a,b)=>b[1]-a[1]),om=Math.max(1,...oa.map(x=>x[1])),P=[30,60,90].map(o41Prev);
+  return `<div class="panel"><h3>Entradas e despesas · 12 meses</h3><div class="legend"><span><i class="sw in"></i>Entradas recebidas</span><span><i class="sw out"></i>Despesas pagas</span></div>
+    <div class="pbars o41-12">${ms.map(x=>`<div class="pb"><div class="pbp"><i class="in" style="height:${x.e/mx*100}%" data-tip="${curtoMes(x.m)} · entradas ${brl(x.e)}"></i><i class="out" style="height:${x.s/mx*100}%" data-tip="${curtoMes(x.m)} · despesas ${brl(x.s)}"></i></div><span${x.m===c?' class="cur"':""}>${curtoMes(x.m)}</span></div>`).join("")}</div>
+    <details class="sample"><summary>Ver em tabela</summary><table class="mini"><thead><tr><th>Mês</th><th class="num">Entradas</th><th class="num">Despesas</th><th class="num">Resultado</th><th class="num">Inadimplência</th></tr></thead><tbody>${ms.map(x=>`<tr><td>${curtoMes(x.m)}</td><td class="num">${brl(x.e)}</td><td class="num">${brl(x.s)}</td><td class="num">${brlSinal(x.e-x.s)}</td><td class="num">${x.inad==null?"—":String(x.inad).replace(".",",")+"%"}</td></tr>`).join("")}</tbody></table></details></div>
+  <div class="grid two" style="margin-top:14px"><div class="panel"><h3>Previsão do caixa</h3><p class="rank" style="margin:0 0 10px">Saldo de hoje mais o que vai entrar, menos o que vai sair. Inclui o trânsito, as mensalidades que ainda serão geradas e as despesas fixas ainda não lançadas.</p>
+    <div class="o41-prev">${P.map(p=>`<div><small>Em ${p.dias} dias · ${fmtData(p.ate)}</small><b class="${p.fim<0?"neg":""}">${brlSinal(p.fim)}</b><em>+ ${brl(p.ent+p.mensF+p.tr)} a receber · − ${brl(p.sai+p.fixF)} a pagar</em></div>`).join("")}</div>
+    <details class="sample"><summary>Como foi calculado (30 dias)</summary><dl class="dl">${(p=>`<dt>Saldo nas contas</dt><dd>${brlSinal(p.saldo)}</dd><dt>Em trânsito</dt><dd>${brl(p.tr)}</dd><dt>A receber já lançado</dt><dd>${brl(p.ent)}</dd><dt>Mensalidades a gerar</dt><dd>${brl(p.mensF)}</dd><dt>Contas a pagar (inclui vencidas)</dt><dd>${brl(p.sai)}</dd><dt>Despesas fixas a lançar</dt><dd>${brl(p.fixF)}</dd>`)(P[0])}</dl></details></div>
+   <div class="panel"><h3>Receita de ${mesSo(c)} por origem</h3>${oa.length?`<div class="list">${oa.map(([k,v])=>`<div class="hb hb2"><span>${esc(k)}</span><span class="tr"><i class="in" style="width:${v/om*100}%"></i></span><b class="num">${brl(v)}</b></div>`).join("")}</div>`:`<p class="rank">Nada recebido neste mês.</p>`}</div></div>
+  <div class="panel" style="margin-top:14px"><h3>Inadimplência · 12 meses</h3><p class="rank" style="margin:0 0 6px">Mensalidades em atraso sobre as geradas no mês.</p><div class="pbars o41-12 o41-inad">${ms.map(x=>`<div class="pb"><div class="pbp"><i class="out" style="height:${(x.inad||0)/ix*100}%" data-tip="${curtoMes(x.m)} · ${x.inad==null?"sem mensalidades":String(x.inad).replace(".",",")+"%"}"></i></div><span${x.m===c?' class="cur"':""}>${curtoMes(x.m)}</span></div>`).join("")}</div></div>
+  ${o41OrcHTML(ed)}`}
+function o41OrcHTML(ed){const ano=o41UI.orcAno,o=(o41.orc[ano]||{}).itens||{},ha=hoje().slice(0,4),mAte=ano<ha?12:ano>ha?0:+hoje().slice(5,7);
+  const real=(tp,cat)=>{let s=0;for(let i=1;i<=mAte;i++){const c=`${ano}-${pad2(i)}`;if(tp==="entrada"&&cat==="Mensalidades")s+=soma((itensMes(c)||[]).filter(x=>x.status==="pago"));s+=soma(fin.lanc.filter(l=>l.comp===c&&l.tipo===tp&&l.cat===cat&&l.status==="pago"))}return o41R(s)};
+  const tot={entrada:[0,0,0],saida:[0,0,0]};
+  const ln=(tp,cat)=>{const k=tp+"|"+cat,pm=+o[k]||0,prev=o41R(pm*mAte),r=real(tp,cat);if(!pm&&!r)return"";const T=tot[tp];T[0]+=pm*12;T[1]+=prev;T[2]+=r;const pct=prev?Math.round(r/prev*100):null;
+    return `<tr><td>${esc(cat)}</td><td class="num">${ed?`<input class="o41-orc" data-o41orc="${esc(k)}" type="number" min="0" step="0.01" value="${pm||""}" placeholder="0,00" aria-label="Previsto por mês em ${esc(cat)}">`:brl(pm)}</td><td class="num">${brl(pm*12)}</td><td class="num">${brl(prev)}</td><td class="num">${brl(r)}</td><td class="num">${pct==null?"—":`<span class="pill ${tp==="saida"?(pct>100?"bad":pct>90?"warn":"ok"):(pct<90?"warn":"ok")}">${pct}%</span>`}</td></tr>`};
+  const bloco=(tp,cats,tit)=>{const rows=cats.map(k=>ln(tp,k)).filter(Boolean).join(""),T=tot[tp],vaz=cats.filter(k=>!(+o[tp+"|"+k])&&!real(tp,k));
+    return `<tr class="o41-orch"><th colspan="6">${tit}</th></tr>${rows}${ed&&vaz.length?`<tr><td colspan="6"><select data-o41orcadd="${tp}" aria-label="Incluir categoria em ${tit}"><option value="">+ incluir categoria…</option>${vaz.map(k=>`<option>${esc(k)}</option>`).join("")}</select></td></tr>`:""}<tr class="o41-orct"><td>Total</td><td></td><td class="num">${brl(T[0])}</td><td class="num">${brl(T[1])}</td><td class="num">${brl(T[2])}</td><td></td></tr>`};
+  const h=bloco("entrada",CAT_IN,"Receitas")+bloco("saida",CAT_OUT,"Despesas");
+  return `<div class="panel" style="margin-top:14px"><div class="serv-h"><div><h3 style="margin:0">Orçamento de ${ano}</h3><p class="rank" style="margin:2px 0 0">Previsto por mês em cada categoria contra o realizado (pago) de janeiro até ${mAte?MESES[mAte-1]:"agora"}. Bom para a assembleia e o conselho fiscal.</p></div><label class="rank">Ano <select id="o41-oa">${[+ha-1,+ha,+ha+1].map(y=>`<option ${String(y)===ano?"selected":""}>${y}</option>`).join("")}</select></label></div>
+   <div class="tablewrap" style="margin-top:10px"><table class="o41-ot"><thead><tr><th>Categoria</th><th class="num">Previsto por mês</th><th class="num">Previsto no ano</th><th class="num">Previsto até agora</th><th class="num">Realizado</th><th class="num">%</th></tr></thead><tbody>${h}</tbody></table></div></div>`}
+async function o41SalvarOrc(k,v){const ano=o41UI.orcAno,o=(o41.orc[ano]||{}).itens||{};await escrever(ano,r=>r.set({itens:Object.assign({},o,{[k]:o41R(v)}),editadoEm:new Date().toISOString()}),"Orçamento salvo","fin_orcamento")}
+function o41Extenso(v){const U=["","um","dois","três","quatro","cinco","seis","sete","oito","nove","dez","onze","doze","treze","quatorze","quinze","dezesseis","dezessete","dezoito","dezenove"],D=["","","vinte","trinta","quarenta","cinquenta","sessenta","setenta","oitenta","noventa"],C=["","cento","duzentos","trezentos","quatrocentos","quinhentos","seiscentos","setecentos","oitocentos","novecentos"];
+  const a3=n=>{if(!n)return"";if(n===100)return"cem";const c=Math.floor(n/100),r=n%100,p=[];if(c)p.push(C[c]);if(r)p.push(r<20?U[r]:D[Math.floor(r/10)]+(r%10?" e "+U[r%10]:""));return p.join(" e ")};
+  const int=n=>{if(!n)return"zero";const g=[[Math.floor(n/1e6),x=>x===1?"um milhão":a3(x)+" milhões"],[Math.floor(n%1e6/1000),x=>x===1?"mil":a3(x)+" mil"],[n%1000,a3]].filter(([x])=>x);
+    return g.map(([x,f],i)=>(i&&i===g.length-1&&(x<100||x%100===0)?"e ":"")+f(x)).join(" ")};
+  const r=Math.round(Math.abs(+v||0)*100),i=Math.floor(r/100),c=r%100;
+  const ri=i?int(i)+(i===1?" real":(i%1e6===0?" de reais":" reais")):"",rc=c?int(c)+(c===1?" centavo":" centavos"):"";return [ri,rc].filter(Boolean).join(" e ")||"zero real"}
+async function o41Recibo(k){if(!downloads)return toast("Baixar arquivos não está disponível nesta visualização.");let o;
+  if(k.startsWith("m:")){const[,c,id]=k.split(":"),i=fin.mens[c]&&fin.mens[c].itens&&fin.mens[c].itens[id];if(!i||i.status!=="pago")return toast("Só dá recibo de mensalidade paga.");o={nome:i.nome,mat:i.mat,valor:+i.valor,data:i.pagoEm,forma:i.pagForma||i.forma,ref:`mensalidade de ${nomeMes(c)}`}}
+  else{const l=fin.lanc.find(x=>x.id===k.slice(2));if(!l||l.status!=="pago")return;const a=lista.find(x=>x.id===(l.assocId||l.associadoId))||{};o={nome:a.nome||"",mat:a.mat||"",valor:+l.valor,data:l.pagoEm,forma:l.forma,ref:l.desc}}
+  const num=(String(o.data||hoje()).slice(0,7).replace("-","")+"-"+o41Hash(k).toUpperCase().slice(0,5)),d=String(o.data||hoje()).slice(0,10);
+  try{const J=await carregarPDF(),pdf=new J({unit:"mm",format:"a5",orientation:"landscape"}),W=210,H=148;
+    pdf.setDrawColor(26,48,105);pdf.setLineWidth(.6);pdf.rect(8,8,W-16,H-16);pdf.setDrawColor(217,182,42);pdf.line(16,46,46,46);
+    pdf.setFont("helvetica","bold");pdf.setFontSize(9);pdf.setTextColor(26,48,105);pdf.text(String(MARCA.longo),16,20);
+    pdf.setFontSize(22);pdf.setTextColor(20);pdf.text("RECIBO",16,36);pdf.setFont("helvetica","normal");pdf.setFontSize(9);pdf.setTextColor(90);pdf.text("Nº "+num,16,42);
+    pdf.setFillColor(238,241,248);pdf.roundedRect(W-82,24,66,20,2,2,"F");pdf.setFont("helvetica","bold");pdf.setFontSize(17);pdf.setTextColor(20);pdf.text(brl(o.valor).replace(/ /g," "),W-20,37,{align:"right"});
+    pdf.setFont("helvetica","normal");pdf.setFontSize(11.5);pdf.setTextColor(30);
+    const tx=`Recebemos de ${o.nome||"______________________________"}${o.mat?`, matrícula ${o.mat}`:""}, a importância de ${brl(o.valor).replace(/ /g," ")} (${o41Extenso(o.valor)}), referente a ${o.ref}.`;
+    const l=pdf.splitTextToSize(tx,W-32);pdf.text(l,16,60);let y=60+l.length*6+4;pdf.setFontSize(10);pdf.setTextColor(80);pdf.text(`Forma de pagamento: ${o.forma||"—"}    Data do pagamento: ${fmtData(d)}`,16,y);
+    pdf.text(`${fin.cfg.cidadePix||"Aracaju"}, ${+d.slice(8)} de ${MESES[+d.slice(5,7)-1]} de ${d.slice(0,4)}.`,16,H-36);
+    pdf.setDrawColor(120);pdf.line(W/2+4,H-26,W-18,H-26);pdf.setFontSize(9);pdf.text(`Tesouraria · ${MARCA.nome}`,(W/2+4+W-18)/2,H-21,{align:"center"});
+    await downloads.save({filename:`recibo-${num}.pdf`,data:pdf.output("blob")});toast("Recibo baixado");registrar("Emitiu recibo",null,`${o.nome||"sem nome"} · ${brl(o.valor)}`)}
+  catch(e){if(!e||e.code!=="declined")toast("Não foi possível gerar o recibo.")}}
+
+/* ---------- ajustes: regras, categorias, fornecedores, integrações ---------- */
+function o41AjustesHTML(c,ed){if(!ed)return `<div class="panel empty"><b>Os ajustes ficam com quem pode editar.</b></div>`;const C=o41.cats||{},I=o41.integ||{},virt=o41Contas()[0].virtual;
+  return `<div class="grid o40-2"><div class="panel"><h3>Recebimento e PIX</h3><form class="form" id="fcfg">${virt?`<label for="cfg-saldo">Saldo inicial em caixa (R$)<input id="cfg-saldo" type="number" step="0.01" inputmode="decimal" value="${esc(fin.cfg.saldoInicial??"")}" placeholder="0,00"></label>`:`<input id="cfg-saldo" type="hidden" value="${esc(fin.cfg.saldoInicial??"")}">`}<label for="cfg-dia">Dia de vencimento das mensalidades<input id="cfg-dia" type="number" min="1" max="28" value="${diaVenc()}"></label><label class="full" for="cfg-chave">Chave PIX da associação (para o pagamento pelo app)<input id="cfg-chave" value="${esc(fin.cfg.chavePix||"")}" placeholder="CNPJ, e-mail, telefone +55… ou chave aleatória" autocomplete="off"></label><label for="cfg-receb">Nome do recebedor<input id="cfg-receb" value="${esc(fin.cfg.recebedor||"")}" maxlength="25" placeholder="Como aparece no banco"></label><label for="cfg-cid">Cidade do recebedor<input id="cfg-cid" value="${esc(fin.cfg.cidadePix||"")}" maxlength="15" placeholder="Ex.: Aracaju"></label><div class="full"><button class="btn ghost" type="submit">Salvar</button></div></form>${virt?"":`<p class="rank" style="margin:8px 0 0">O saldo inicial agora fica em cada conta, em Contas e extrato.</p>`}</div>
+   <div class="panel"><h3>Regras do financeiro</h3><div class="form">
+    <label for="o41-rdz">Controlar o trânsito da folha e do débito a partir de<input id="o41-rdz" type="month" value="${esc(fin.cfg.repasseDesde||"")}"><small class="rank">Vazio: desligado. Ligado, o que o retorno baixa só vira dinheiro na conta quando o repasse é registrado.</small></label>
+    <label for="o41-tfp">Taxa administrativa da folha (%)<input id="o41-tfp" type="number" min="0" max="100" step="0.01" value="${esc(fin.cfg.taxaFolhaPct??"")}" placeholder="0"><small class="rank">Usada quando a linha da remessa não tem taxa. Provisório até o órgão confirmar.</small></label>
+    <label for="o41-apa">Despesa precisa de aprovação acima de (R$)<input id="o41-apa" type="number" min="0" step="0.01" value="${esc(fin.cfg.aprovarAcima||"")}" placeholder="0 = sem aprovação"><small class="rank">Quem aprova: administrador e diretoria.</small></label>
+    <div class="full"><button class="btn ghost" data-o41regras>Salvar regras</button></div></div></div></div>
+  <div class="panel" style="margin-top:14px"><div class="serv-h"><div><h3 style="margin:0">Categorias e áreas</h3><p class="rank" style="margin:2px 0 0">Uma por linha. Lançamentos antigos com uma categoria que saiu da lista continuam com ela.</p></div><button class="btn ghost sm" data-o41catspad>Voltar ao padrão</button></div>
+   <div class="o41-cats"><label>Receitas<textarea id="o41-ci" rows="9">${esc(CAT_IN.join("\n"))}</textarea></label><label>Despesas<textarea id="o41-co" rows="9">${esc(CAT_OUT.join("\n"))}</textarea></label><label>Áreas<textarea id="o41-ca" rows="9">${esc(o41Areas().join("\n"))}</textarea></label></div>
+   <div class="actions" style="margin-top:10px"><button class="btn ghost" data-o41cats>Salvar categorias</button></div></div>
+  ${o41FornHTML(ed)}
+  <div class="panel" style="margin-top:14px"><h3>Integrações com o banco</h3><p class="rank" style="margin:0 0 10px">Tudo já funciona com arquivo (OFX, CSV, retorno). Quando a API chegar, ela é ligada no servidor: as chaves ficam só nas variáveis de ambiente da Vercel, nunca aqui. Nesta tela só se escolhe o provedor e se marca que o servidor está pronto.</p>
+   <div class="o41-ints">${Object.entries(O41_INTEG).map(([k,x])=>{const v=I[k]||{};return `<div class="o41-int"><div class="o41-cch"><b>${x.n}</b><span class="pill ${v.ativo?"ok":"neutral"}">${v.ativo?"ligada no servidor":"aguardando API"}</span></div><small>${x.d}</small>
+     <label>Provedor<select data-o41iprov="${k}"><option value="">— ainda não definido —</option>${x.prov.map(p=>`<option ${p===v.provedor?"selected":""}>${esc(p)}</option>`).join("")}</select></label>
+     <label class="o40-ck2"><input type="checkbox" data-o41iativo="${k}" ${v.ativo?"checked":""}> O servidor já tem as credenciais</label>
+     <div class="actions"><button class="btn ghost sm" data-o41iteste="${k}">Testar conexão</button><code class="o41-url">${x.url}</code></div></div>`}).join("")}</div></div>
+  ${tabelaMensHTML()}`}
+async function o41Testar(k){const x=O41_INTEG[k];try{const r=await fetch(x.url,{method:"GET",headers:{"x-envio-token":o41Token()}});
+  toast(r.status===501?"O servidor respondeu, mas ainda não tem as credenciais da API (501).":r.ok?"Conexão funcionando.":`O servidor respondeu com erro ${r.status}.`)}
+  catch{toast("Não foi possível falar com o servidor (normal na demonstração local).")}}
+
+/* ---------- tela ---------- */
+const O41_ABAS=[["resumo","Resumo"],["mensalidades","Mensalidades"],["lancamentos","Entradas e despesas"],["fixas","Despesas fixas"],["contas","Contas e extrato"],["conciliacao","Conferir extrato"],["repasses","Repasses"],["painel","Painel e orçamento"],["fechamento","Fechamento"],["ajustes","Ajustes"]];
+views.financeiro=function(){const c=finUI.mes,t=totaisMes(c),ed=editavel(),fx=o41Fechado(c);
+  const nav=`<div class="mesnav"><button class="btn ghost sm" data-mes="-1" aria-label="Mês anterior">‹</button><b>${nomeMes(c)}</b><button class="btn ghost sm" data-mes="1" aria-label="Próximo mês">›</button>${c!==hoje().slice(0,7)?`<button class="btn ghost sm" data-mes="0">Mês atual</button>`:""}${fx?`<span class="pill neutral">mês fechado</span>`:""}</div>`;
+  const cnt={repasses:o41RepPend().length+o41Terceiros(c).filter(x=>x.cob>0&&!x.fat).length,conciliacao:o41.ext.filter(e=>!e.conc&&String(e.data).slice(0,7)===c).length,lancamentos:fin.lanc.filter(l=>l.aprov&&l.aprov.st==="pendente").length};
+  const abas=`<div class="tabs" role="tablist" style="margin-bottom:16px">${O41_ABAS.map(([k,n])=>`<button class="tab" role="tab" aria-selected="${finUI.aba===k}" data-finaba="${k}">${n}${cnt[k]?` <span class="o41-tn">${cnt[k]}</span>`:""}</button>`).join("")}</div>`;
+  const fn={resumo:o41Resumo,mensalidades:finMens,lancamentos:finLanc,fixas:finFixas,contas:o41ContasHTML,conciliacao:o41ConcHTML,repasses:o41RepHTML,painel:o41PainelHTML,fechamento:o41FechHTML,ajustes:o41AjustesHTML}[finUI.aba]||o41Resumo;
+  return cabecalho("","Financeiro","Contas, mensalidades, despesas, repasses e fechamento do mês.",nav)+aviso()+(fx&&finUI.aba!=="fechamento"?`<div class="notice">${nomeMes(c)} está fechado: o que entrou e saiu nele não pode mais ser alterado. <button class="btn sm ghost" data-finaba="fechamento">Ver fechamento</button></div>`:"")+abas+fn(c,t,ed)};
+function o41Resumo(c,t,ed){
+  const meses=[0,1,2,3,4,5].map(i=>somaMes(c,i-5)).map(m=>{const x=totaisMes(m);return{m,e:x.recebido,s:x.pago}}),mx=Math.max(1,...meses.flatMap(x=>[x.e,x.s]));
+  const inad=t.it.length?Math.round(t.atraso.length/t.it.length*1000)/10:0,cats={};t.sai.forEach(x=>cats[x.cat]=(cats[x.cat]||0)+(+x.valor||0));
+  const catArr=Object.entries(cats).sort((a,b)=>b[1]-a[1]),cmx=Math.max(1,...catArr.map(x=>x[1]));
+  const cs=o41Contas(),tot=saldoCaixa(),tr=o41Saldo(O41_TRANS),pr=o41Proprio(c),rp=o41RepPend(),tc=o41Terceiros(c).filter(x=>x.cob>0&&!x.fat);
+  const abertas=fin.lanc.filter(x=>x.tipo==="saida"&&x.status!=="pago"&&(x.comp===c||x.venc<hoje())).sort((a,b)=>String(a.venc).localeCompare(String(b.venc)));
+  const inf=informados();
+  return `<div class="fin-top"><section class="fin-hero" aria-label="Caixa"><div><small>Saldo nas contas hoje</small><span class="big${tot<0?" neg":""}">${brlSinal(tot)}</span>
+     <div class="o41-chips">${cs.length>1||Math.abs(tr)>=0.01?cs.map(x=>`<button class="o41-chip" data-o41verconta="${x.id}"><span>${esc(x.nome)}</span><b>${brlSinal(o41Saldo(x.id))}</b></button>`).join("")+(Math.abs(tr)>=0.01?`<button class="o41-chip" data-o41verconta="${O41_TRANS}"><span>Em trânsito · folha e débito</span><b>${brlSinal(tr)}</b></button>`:""):`<em>${cs[0].virtual?"Saldo único. Cadastre as contas em Contas e extrato.":esc(cs[0].nome)}</em>`}</div></div>
+    <div class="fin-res"><span><small>Resultado de ${mesSo(c)}</small><em>recebido ${brl(t.recebido)} · pago ${brl(t.pago)}${pr.ti||pr.to?`<br>sem o dinheiro de terceiros: ${brlSinal(pr.res)}`:""}</em></span><b class="${t.resultado<0?"neg":""}">${brlSinal(t.resultado)}</b></div></section>
+   <section class="panel"><h3>Contas a pagar</h3>${abertas.length?`<div class="contas">${abertas.slice(0,6).map(x=>{const v=x.venc<hoje(),trav=x.aprov&&x.aprov.st!=="aprovada";return `<div class="conta${v?" vencida":""}" data-lanc="${x.id}" tabindex="0"><span class="t">${esc(x.desc)}<small>${v?"venceu":"vence"} ${fmtData(x.venc)}${x.comp!==c?" · "+curtoMes(x.comp):""}${trav?" · "+(x.aprov.st==="pendente"?"aguardando aprovação":"recusada"):""}</small></span><span class="v">${brl(x.valor)}</span>${ed&&!trav?`<button class="btn sm" data-lpagar="${x.id}">Paguei</button>`:""}</div>`}).join("")}</div>${abertas.length>6?`<button class="lnk" data-finaba="lancamentos" style="margin-top:8px">Ver as ${abertas.length} contas</button>`:""}`:`<p class="rank" style="margin:0">Nenhuma conta em aberto neste mês. ${ed?`<button class="lnk" data-novolanc="saida">Lançar despesa</button>`:""}</p>`}</section></div>
+  <div class="fin-mini"><div><small>Recebido no mês</small><b>${brl(t.recebido)}</b><em>${t.mPagas.length} mensalidades e ${t.ePagas.length} outras entradas</em></div><div><small>A receber</small><b>${brl(t.aReceber)}</b><em>${t.mAbertas.length} mensalidade${t.mAbertas.length===1?"":"s"} em aberto</em></div><div><small>Despesas pagas</small><b>${brl(t.pago)}</b><em>${brl(t.aPagar)} ainda a pagar</em></div><div><small>Inadimplência</small><b>${String(inad).replace(".",",")}%</b><em>${t.atraso.length} de ${t.it.length} em atraso</em></div></div>
+  ${inf.length?(()=>{const ms=[...new Set(inf.map(i=>i.comp))].sort();return`<div class="notice" style="margin-top:14px"><b>${inf.length===1?"1 pagamento informado":inf.length+" pagamentos informados"} pelo app</b> aguardando conferência (${brl(soma(inf))}). <button class="btn sm" data-irconf="${ms[ms.length-1]}">Conferir</button></div>`})():""}
+  ${!fin.mens[c]&&ed?`<div class="notice" style="margin-top:14px">As mensalidades de ${nomeMes(c)} ainda não foram geradas. <button class="btn sm" data-finaba="mensalidades">Ir para mensalidades</button></div>`:""}
+  ${rp.length?`<div class="notice" style="margin-top:14px">${rp.length===1?"1 repasse":rp.length+" repasses"} da folha ou do débito em conta ainda sem crédito registrado (${brl(soma(rp,x=>x.bruto-x.taxa))}). <button class="btn sm" data-finaba="repasses">Registrar</button></div>`:""}
+  ${tc.length?`<div class="notice" style="margin-top:14px">${tc.length===1?"1 fatura":tc.length+" faturas"} de operadora ou fornecedor de ${mesSo(c)} sem lançar (${brl(soma(tc,x=>x.esp))} cobrados dos associados). <button class="btn sm" data-finaba="repasses">Lançar</button></div>`:""}
+  <div class="grid two" style="margin-top:14px">
+   <div class="panel"><h3>Entradas e despesas · últimos <span class="so-desk">6</span><span class="so-cel">3</span> meses</h3><div class="legend"><span><i class="sw in"></i>Entradas recebidas</span><span><i class="sw out"></i>Despesas pagas</span></div>
+    <div class="pbars">${meses.map(x=>`<div class="pb"><div class="pbp"><i class="in" style="height:${x.e/mx*100}%" data-tip="${curtoMes(x.m)} · entradas ${brl(x.e)}"></i><i class="out" style="height:${x.s/mx*100}%" data-tip="${curtoMes(x.m)} · despesas ${brl(x.s)}"></i></div><span${x.m===c?' class="cur"':""}>${curtoMes(x.m)}</span></div>`).join("")}</div>
+    <button class="lnk" data-finaba="painel" style="margin-top:8px">Ver 12 meses, previsão e orçamento</button></div>
+   <div class="panel"><h3>Despesas de ${mesSo(c)} por categoria</h3>${catArr.length?`<div class="list">${catArr.map(([k,v])=>`<div class="hb hb2"><span>${esc(k)}</span><span class="tr"><i class="out" style="width:${v/cmx*100}%"></i></span><b class="num">${brl(v)}</b></div>`).join("")}</div>`:`<p class="rank">Nenhuma despesa lançada neste mês.</p>`}</div></div>`}
+
+/* ---------- pendências, relatórios, menu ---------- */
+{const base=pendencias;pendencias=function(){const it=base();if(!podeVer("financeiro"))return it;
+  const ap=fin.lanc.filter(l=>l.aprov&&l.aprov.st==="pendente");if(ap.length&&o41Aprova())it.push({v:"financeiro",n:ap.length,txt:o34Pl(ap.length,"despesa aguardando aprovação","despesas aguardando aprovação"),href:"#financeiro/lancamentos",cls:"warn"});
+  const rp=o41RepPend();if(rp.length)it.push({v:"financeiro",n:rp.length,txt:o34Pl(rp.length,"repasse da folha ou do débito para registrar","repasses da folha ou do débito para registrar"),href:"#financeiro/repasses",cls:"neutral"});return it}}
+const O41_REL={
+ extrato:()=>o41ExtratoRows(),
+ mov:m=>{const mv=o41Movs().filter(x=>x.data.slice(0,7)===m);return{t:`Movimentação por conta · ${nomeMes(m)}`,cols:["Data","Conta","Descrição","Categoria","Entrada","Saída"],rows:mv.map(x=>[fmtData(x.data),o41NomeC(x.conta),x.desc,x.cat||"",x.valor>0?x.valor:"",x.valor<0?-x.valor:""]),res:o41Contas().map(c=>[c.nome,brlSinal(o41Saldo(c.id,o41Fim(m)))])}},
+ rep:m=>{const T=o41Terceiros(m),R=o41Remessas().filter(x=>x.r.comp===m);return{t:`Repasses · ${nomeMes(m)}`,cols:["Tipo","Terceiro ou remessa","Cobrado/descontado","Esperado","Fatura/creditado","Diferença"],rows:[...T.map(x=>["Operadora/fornecedor",x.n,x.cob,x.esp,x.fat?+x.fat.valor:"",x.dif==null?"":x.dif]),...R.map(x=>["Folha/débito",o41TitRem(x.r),x.bruto,o41R(x.bruto-x.taxa),x.rep?x.rep.creditado:"",x.rep?x.rep.diferenca:""])],res:[["Faturas lançadas",T.filter(x=>x.fat).length+" de "+T.length],["Repasses registrados",R.filter(x=>x.rep).length+" de "+R.length]]}},
+ orc:()=>{const ano=o41UI.orcAno,o=(o41.orc[ano]||{}).itens||{};return{t:`Orçamento ${ano}`,cols:["Tipo","Categoria","Previsto por mês","Previsto no ano"],rows:Object.entries(o).filter(([,v])=>+v).map(([k,v])=>{const[tp,cat]=k.split("|");return[tp==="entrada"?"Receita":"Despesa",cat,+v,o41R(+v*12)]}),res:[["Ano",ano]]}}};
+REL.push({id:"o41mov",t:"Movimentação por conta",d:"Tudo o que entrou e saiu em cada conta no mês, com o saldo de cada uma no fim do mês.",mes:true,g(m){const o=O41_REL.mov(m);return{cols:o.cols,rows:o.rows,res:o.res}}});
+REL.push({id:"o41rep",t:"Repasses a terceiros e da folha",d:"Faturas das operadoras contra o cobrado e repasses da folha e do débito contra o descontado.",mes:true,g(m){const o=O41_REL.rep(m);return{cols:o.cols,rows:o.rows,res:o.res}}});
+REL.push({id:"o41orc",t:"Orçamento do ano",d:"Previsto por categoria no orçamento do ano escolhido em Financeiro › Painel e orçamento.",mes:false,g(){const o=O41_REL.orc();return{cols:o.cols,rows:o.rows,res:o.res}}});
+function o41Exportar(k,formato){const o=O41_REL[k](finUI.mes);exportarTabela({nome:o41Slug(o.t)+"-"+hoje(),titulo:o.t,sub:o.res.map(r=>r.join(": ")).join(" · "),cols:o.cols,rows:o.rows,formato,log:["Exportou "+o.t,null,formato.toUpperCase()]})}
+(function(){const st=document.querySelector(".stages"),cad=st&&st.querySelector(".stage");if(!st||!cad)return;const g=document.createElement("div");g.className="stage";g.innerHTML="<h4>Financeiro</h4>";
+  ["#financeiro","#cobranca","#inadimplencia","#beneficios"].forEach(h=>{const a=st.querySelector(`.nav[href="${h}"]`);if(a)g.append(a)});if(g.querySelector(".nav"))cad.after(g);if(!GRUPOS_MENU.includes("Financeiro"))GRUPOS_MENU.push("Financeiro");o40MenuPrep()})();
+
+/* ---------- cliques, change e ligação ---------- */
+function o41Click(e){const b=s=>e.target.closest(s);let x;const ed=editavel();
+  if(x=b("[data-o41exp]")){x.closest("details").open=false;const[k,f]=x.dataset.o41exp.split(":");o41Exportar(k,f);return true}
+  if(x=b("[data-o41rec]")){o41Recibo(x.dataset.o41rec);return true}
+  if($("#layer").contains(e.target)){
+    if(x=b("[data-o41anexo]")){const l=fin.lanc.find(y=>y.id===x.dataset.o41anexo);if(l&&l.anexo)verArquivo(Object.assign({arquivo:l.anexo.nome},l.anexo));return true}
+    if(x=b("[data-o41aprova]")){if(ed&&o41Aprova())o41Aprovar(x.dataset.o41aprova,true);return true}
+    if(x=b("[data-o41recusa]")){if(ed&&o41Aprova())o41Aprovar(x.dataset.o41recusa,false);return true}
+    return false}
+  if(viewAtual!=="financeiro"||!$("#view").contains(e.target))return false;
+  const R=()=>{rerender();return true},c=finUI.mes;
+  if(x=b("[data-receber]")){if(ed)o41FormReceber(c,x.dataset.receber);return true}
+  if(x=b("[data-lpagar]")){const l=fin.lanc.find(y=>y.id===x.dataset.lpagar);if(l&&l.aprov&&l.aprov.st!=="aprovada"){toast(l.aprov.st==="pendente"?"Esta despesa ainda está aguardando a aprovação da diretoria.":"Esta despesa foi recusada pela diretoria.");return true}return false}
+  if(x=b("[data-o41verconta]")){o41UI.conta=x.dataset.o41verconta;finUI.aba="contas";route();return true}
+  if(x=b("[data-o41irmes]")){finUI.mes=x.dataset.o41irmes;return R()}
+  if(x=b("[data-o41ced]")){if(!ed)return true;o41UI.cEd=x.dataset.o41ced||null;o41UI.transf=false;R();if(o41UI.cEd)$("#o41-cn")?.focus();return true}
+  if(x=b("[data-o41tr]")){o41UI.transf=x.dataset.o41tr==="1";o41UI.cEd=null;return R()}
+  if(!ed&&b("[data-o41csalva],[data-o41sugerir],[data-o41tok],[data-o41tdel],[data-o41fatok],[data-o41repok],[data-o41repx],[data-o41ligatr],[data-o41extok],[data-o41auto],[data-o41cvinc],[data-o41cpix],[data-o41crep],[data-o41clancok],[data-o41cign],[data-o41cdes],[data-o41fechok],[data-o41reabok],[data-o41regras],[data-o41cats],[data-o41catspad],[data-o41fsalva],[data-o41iteste]"))return true;
+  if(x=b("[data-o41csalva]")){o41SalvarConta(x.dataset.o41csalva);return true}
+  if(b("[data-o41sugerir]")){o41Sugerir();return true}
+  if(b("[data-o41tok]")){o41Transferir();return true}
+  if(x=b("[data-o41tdel]")){const t=o41.transf.find(y=>y.id===x.dataset.o41tdel);if(t)comDesfazer(t.id,r=>r.delete(),"Transferência apagada",r=>r.set(Object.fromEntries(Object.entries(t).filter(([k])=>k!=="id"))),"fin_transf");return true}
+  if(x=b("[data-o41fat]")){o41UI.terc=x.dataset.o41fat||null;R();$("#o41-fv")?.focus();return true}
+  if(x=b("[data-o41fatok]")){o41LancFat(c,x.dataset.o41fatok);return true}
+  if(x=b("[data-o41repf]")){o41UI.repF=x.dataset.o41repf?{id:x.dataset.o41repf}:null;R();$("#o41-rv")?.focus();return true}
+  if(x=b("[data-o41repok]")){o41RegRep(x.dataset.o41repok);return true}
+  if(x=b("[data-o41repx]")){o41Estornar(x.dataset.o41repx);return true}
+  if(b("[data-o41ligatr]")){escrever("geral",r=>r.set(Object.assign({},fin.cfg,{repasseDesde:hoje().slice(0,7)})),"Controle de trânsito ligado","fin_config");return true}
+  if(b("[data-o41extok]")){o41GravarExt();return true}
+  if(b("[data-o41extx]")){o41UI.extImp=null;return R()}
+  if(b("[data-o41api]")){o41BuscarAPI(o41UI.extConta||(o41Contas().find(y=>!y.virtual)||{}).id);return true}
+  if(b("[data-o41auto]")){o41AutoConc(o41UI.extConta||(o41Contas().find(y=>!y.virtual)||{}).id,false);return true}
+  if(x=b("[data-o41cvinc]")){const[eid,k]=x.dataset.o41cvinc.split("|");escrever(eid,r=>r.update({conc:{tipo:"mov",k,em:hoje()}}),"Linha conferida","fin_extrato");return true}
+  if(x=b("[data-o41cpix]")){const[eid,comp,iid]=x.dataset.o41cpix.split("|");o41ConcPix(eid,comp,iid);return true}
+  if(x=b("[data-o41crep]")){const[eid,rid]=x.dataset.o41crep.split("|"),e2=o41.ext.find(y=>y.id===eid);o41UI.repF={id:rid,data:e2&&e2.data,valor:e2&&e2.valor,conta:e2&&e2.conta,ext:eid};finUI.aba="repasses";route();return true}
+  if(x=b("[data-o41clanc]")){o41UI.extLanc=x.dataset.o41clanc||null;return R()}
+  if(x=b("[data-o41clancok]")){o41ConcLanc(x.dataset.o41clancok);return true}
+  if(x=b("[data-o41cign]")){escrever(x.dataset.o41cign,r=>r.update({conc:{tipo:"ignorado",em:hoje()}}),"Linha ignorada","fin_extrato");return true}
+  if(x=b("[data-o41cdes]")){escrever(x.dataset.o41cdes,r=>r.update({conc:null}),"Conferência desfeita","fin_extrato");return true}
+  if(x=b("[data-o41fech]")){o41UI.fechConf=x.dataset.o41fech==="1";return R()}
+  if(b("[data-o41fechok]")){o41Fechar(c);return true}
+  if(x=b("[data-o41reab]")){o41UI.reab=x.dataset.o41reab==="1";R();$("#o41-rm")?.focus();return true}
+  if(b("[data-o41reabok]")){if(papel()==="admin")o41Reabrir(c);return true}
+  if(b("[data-o41pdf]")){pdfPrestacao(c);return true}
+  if(b("[data-o41regras]")){const rd=$("#o41-rdz").value||"",tx=Math.max(0,Math.min(100,o41Num($("#o41-tfp").value))),ap=Math.max(0,o41R(o41Num($("#o41-apa").value)));
+    escrever("geral",r=>r.set(Object.assign({},fin.cfg,{repasseDesde:rd,taxaFolhaPct:tx,aprovarAcima:ap})),"Regras salvas","fin_config").then(ok=>ok&&registrar("Mudou regras do financeiro",null,`trânsito desde ${rd||"desligado"} · taxa ${tx}% · aprovação acima de ${brl(ap)}`));return true}
+  if(b("[data-o41cats]")){const sp=id=>$(id).value.split("\n").map(s=>s.trim()).filter(Boolean);const d={in:sp("#o41-ci"),out:sp("#o41-co"),areas:sp("#o41-ca")};if(!d.in.length||!d.out.length)return toast("Deixe pelo menos uma categoria de receita e uma de despesa."),true;
+    escrever("fin_categorias",r=>r.set(Object.assign(d,{editadoEm:new Date().toISOString()})),"Categorias salvas","app_config");return true}
+  if(b("[data-o41catspad]")){escrever("fin_categorias",r=>r.set({in:[],out:[],areas:[],editadoEm:new Date().toISOString()}),"Categorias de volta ao padrão","app_config");return true}
+  if(x=b("[data-o41fed]")){o41UI.fEd=x.dataset.o41fed||null;R();if(o41UI.fEd)$("#o41-fn")?.focus();return true}
+  if(x=b("[data-o41fsalva]")){o41SalvarForn(x.dataset.o41fsalva);return true}
+  if(x=b("[data-o41iteste]")){o41Testar(x.dataset.o41iteste);return true}
+  return false}
+function o41Change(e){const t=e.target;if(viewAtual!=="financeiro")return false;
+  if(t.id==="o41-xc"){o41UI.conta=t.value;rerender();return true}
+  if(t.id==="o41-xde"){o41UI.de=t.value;rerender();return true}
+  if(t.id==="o41-xate"){o41UI.ate=t.value;rerender();return true}
+  if(t.id==="o41-ec"){o41UI.extConta=t.value;o41UI.extImp=null;rerender();return true}
+  if(t.id==="o41-oa"){o41UI.orcAno=t.value;rerender();return true}
+  if(t.matches("input[data-o41ext]")){o41LerExtrato(t.files&&t.files[0]);t.value="";return true}
+  if(t.matches("[data-o41orc]")){if(editavel())o41SalvarOrc(t.dataset.o41orc,o41Num(t.value));return true}
+  if(t.matches("[data-o41orcadd]")){if(t.value&&editavel()){const k=t.dataset.o41orcadd+"|"+t.value;o41SalvarOrc(k,0.01).then(()=>setTimeout(()=>{const i=document.querySelector(`[data-o41orc="${CSS.escape(k)}"]`);if(i){i.value="";i.focus()}},200))}return true}
+  if(t.matches("[data-o41iprov]")||t.matches("[data-o41iativo]")){if(!editavel())return true;const k=t.dataset.o41iprov||t.dataset.o41iativo,I=o41.integ||{},v=Object.assign({},I[k]||{});
+    if(t.dataset.o41iprov)v.provedor=t.value;else v.ativo=t.checked;escrever("integracoes",r=>r.set(Object.assign({},I,{[k]:v,editadoEm:new Date().toISOString()})),"Integração atualizada","app_config").then(ok=>ok&&registrar("Mudou integração do financeiro",null,`${k} · ${v.provedor||"sem provedor"} · ${v.ativo?"ligada":"aguardando"}`));return true}
+  return false}
+function ligarOnda41(){if(viewAtual!=="financeiro")return;const h=location.hash.slice(1).split("/");
+  if(h[1]&&O41_ABAS.some(([k])=>k===h[1])){finUI.aba=h[1];history.replaceState(null,"","#financeiro");rerender()}}
+function iniciarOnda41(){const sub=(c,fn)=>db.collection(c).onSnapshot(s=>{fn(s.docs.map(d=>Object.assign({id:d.id},d.data())));refresh()},()=>{});
+  sub("fin_contas",l=>o41.contas=l);sub("fin_transf",l=>o41.transf=l);sub("fin_repasses",l=>o41.rep=l);sub("fin_extrato",l=>o41.ext=l);sub("fornecedores",l=>o41.forn=l);
+  sub("fin_fechamentos",l=>{const m={};l.forEach(x=>m[x.id]=x);o41.fech=m});sub("fin_orcamento",l=>{const m={};l.forEach(x=>m[x.id]=x);o41.orc=m});
+  db.doc("app_config/fin_categorias").onSnapshot(d=>{o41.cats=d.exists?d.data():{};o41AplicarCats();refresh()},()=>{});
+  db.doc("app_config/integracoes").onSnapshot(d=>{o41.integ=d.exists?d.data():{};refresh()},()=>{})}
+(function(){const st=document.createElement("style");st.textContent=`
+.o41-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}.o41-chip{display:flex;flex-direction:column;align-items:flex-start;gap:1px;font:inherit;color:inherit;background:color-mix(in srgb,currentColor 10%,transparent);border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:10px;padding:6px 10px;cursor:pointer;text-align:left}
+.o41-chip span{font-size:12px;opacity:.8}.o41-chip b{font-variant-numeric:tabular-nums;font-size:14px}.o41-chip:hover{background:color-mix(in srgb,currentColor 18%,transparent)}
+.o41-ccs{grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;margin-top:4px}
+.o41-cc{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg,14px);padding:14px 16px;display:flex;flex-direction:column;gap:6px}.o41-cc.on{outline:2px solid var(--accent)}
+.o41-cch{display:flex;justify-content:space-between;align-items:center;gap:8px}.o41-cs{font-family:var(--f-display);font-size:26px;font-weight:700;font-variant-numeric:tabular-nums}.o41-cs.neg,.num.neg{color:var(--bad,#b3352c)}.o41-cc small{color:var(--muted);font-size:12.5px}
+.o41-form{margin-top:14px}.o41-fms{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:6px}
+.o41-ant td{color:var(--muted);font-style:italic}.o41-inl td{background:var(--accent-soft,rgba(0,0,0,.03))}
+.o41-acs{white-space:normal}.o41-acs .btn{margin:2px 0}
+.o41-tn{display:inline-block;background:var(--gold,#d9b62a);color:#1a1f33;border-radius:999px;font-size:11px;font-weight:700;line-height:17px;padding:0 6px;margin-left:4px}
+.o41-cks{display:grid;gap:8px}.o41-ck{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:10px;border:1px solid var(--line)}.o41-ck i{font-style:normal;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:13px;flex:none}
+.o41-ck.ok i{background:color-mix(in srgb,var(--ok,#2d8a4e) 18%,transparent);color:var(--ok,#2d8a4e)}.o41-ck.no i{background:color-mix(in srgb,var(--warn,#b8862e) 20%,transparent);color:var(--warn,#b8862e)}.o41-ck span{flex:1}
+.o41-12 .pb span{font-size:11px}.o41-inad .pbp i{width:60%}
+.o41-prev{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.o41-prev>div{border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:4px}.o41-prev small{color:var(--muted);font-size:12px}.o41-prev b{font-family:var(--f-display);font-size:22px;font-variant-numeric:tabular-nums}.o41-prev b.neg{color:var(--bad,#b3352c)}.o41-prev em{font-style:normal;font-size:12px;color:var(--muted)}
+@media (max-width:700px){.o41-prev{grid-template-columns:1fr}}
+.o41-orc{width:110px;text-align:right;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:inherit;font:inherit}
+.o41-orch th{text-align:left;background:var(--accent-soft,rgba(0,0,0,.04));font-size:12px;letter-spacing:.04em;text-transform:uppercase}.o41-orct td{font-weight:700;border-top:2px solid var(--line)}
+.o41-cats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:10px}.o41-cats label{display:grid;gap:4px;font-size:13px;color:var(--muted)}.o41-cats textarea{font:inherit;color:var(--ink,inherit);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px}
+@media (max-width:760px){.o41-cats{grid-template-columns:1fr}}
+.o41-ints{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}.o41-int{border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:grid;gap:8px}.o41-int small{color:var(--muted)}.o41-int label{display:grid;gap:4px;font-size:13px;color:var(--muted)}.o41-int .o40-ck2{display:flex}
+.o41-url{font-size:11.5px;color:var(--muted);align-self:center}
+`;document.head.append(st)})();
+
 /* ---------- navegação ---------- */
 const SEC_FECHADAS=["Privacidade","Dependentes","Acesso ao app"];
 function secoesFicha(){document.querySelectorAll(".sheet .panel>h3:first-child").forEach(h=>{const p=h.parentElement,t=h.textContent.trim().replace(/\s*\(.*$/,"");p.classList.add("sec");h.dataset.sec=t;h.tabIndex=0;h.setAttribute("role","button");
@@ -6783,7 +7365,7 @@ function route(){
   if(viewAtual==="app"){ligarApp();ligarPortal()}
   if(viewAtual==="associados")$("#csv2")?.addEventListener("click",()=>exportarCSV(true));
   ligarOnda1();ligarOnda2();ligarOnda35();
-  ligarOnda34();ligarOnda5();ligarOnda38();ligarOnda39();ligarOnda40();
+  ligarOnda34();ligarOnda5();ligarOnda38();ligarOnda39();ligarOnda40();ligarOnda41();
 }
 function refresh(){
   if(viewAtual==="associados"&&$("#rows")){const t=$(".top");const tmp=document.createElement("div");tmp.innerHTML=views.associados();const nt=tmp.querySelector(".top");if(t&&nt){t.replaceWith(nt);$("#csv")?.addEventListener("click",()=>exportarCSV(false));$("#csv2")?.addEventListener("click",()=>exportarCSV(true))}const na=$(".notice");if(na)na.remove();const av=aviso();if(av)$(".top").insertAdjacentHTML("afterend",av);{const tb=$("#view nav.tabs"),t2=document.createElement("div");t2.innerHTML=abasAss("associados");if(tb&&t2.firstElementChild)tb.replaceWith(t2.firstElementChild)}renderRows()}
@@ -6976,7 +7558,7 @@ document.addEventListener("click",e=>{
   if(e.target.closest("[data-gbusca]")){abrirBusca();return}
   if(secClick(e))return;
   if(v29Click(e))return;
-  if(o40Click(e)||o39Click(e)||o38Click(e)||o37Click(e)||o36Click(e)||o35Click(e)||o1Click(e)||o1ClickFin(e)||o2Click(e))return;
+  if(o41Click(e)||o40Click(e)||o39Click(e)||o38Click(e)||o37Click(e)||o36Click(e)||o35Click(e)||o1Click(e)||o1ClickFin(e)||o2Click(e))return;
   if(o34Click(e))return;
   if(o5Click(e))return;
   {const bx=$("#bx");if(bx&&bx.contains(e.target)){const r=e.target.closest("[data-bx]");if(r)bxAbrir(+r.dataset.bx);else if(e.target===bx)fecharBusca();return}}
@@ -6994,7 +7576,7 @@ document.addEventListener("click",e=>{
   const t=e.target.closest("[data-toast]");if(t)toast(t.dataset.toast);
 });
 document.addEventListener("change",e=>{if(o36Change(e)||o35Change(e)||o1Change(e))return;if(e.target.matches("input[data-o2ret],input[data-o2marg]")){o2Change(e);return}if(e.target.matches("#imp-arq"))lerPlanilha(e.target.files[0]);if(e.target.matches("input[data-up]"))upload(e.target);if(e.target.matches("input[data-pup]"))uploadPortal(e.target);if(e.target.matches("input[data-pfoto]"))enviarFotoPerfil(e.target);if(e.target.matches("input[data-pcons]"))mudarConsent(e.target);if(e.target.matches("input[data-pcomp]")){const f=e.target.files&&e.target.files[0];if(f&&f.size>10*1024*1024){toast("Comprovante maior que 10 MB.");return}pUI.compFile=f||null;rerender()}});
-document.addEventListener("change",e=>{if(o40Change(e)||o39Change(e)||o38Change(e)||o34Change(e))return;o5Change(e)});
+document.addEventListener("change",e=>{if(o41Change(e)||o40Change(e)||o39Change(e)||o38Change(e)||o34Change(e))return;o5Change(e)});
 document.addEventListener("keydown",e=>{
   if(bxTecla(e))return;
   if(e.key==="Escape"&&document.body.classList.contains("menu-on")){menuMais(false);$("[data-menu]")?.focus();return}

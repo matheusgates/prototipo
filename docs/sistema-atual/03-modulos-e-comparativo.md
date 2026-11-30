@@ -72,7 +72,8 @@ A receita vem quase toda de **cobrança fora do sistema**: desconto em folha do 
 | Carteirinha de não sócio (alunos) | ✅ emissão individual ou em lote em PDF, validade configurável, no app (Onda 6) |
 | Prefeitura de Aracaju | 🟡 cadastro de empresas com CNPJ, importação e vínculo do associado; uso real a confirmar (Onda 6) |
 | Pesquisa com filtros salvos; exportar Excel/PDF | ✅ ~20 filtros, buscas salvas, Excel/PDF/CSV, listagem de dependentes, ficha em PDF |
-| Painel gráfico, extrato de contas | ✅ resumo, gráfico, prestação de contas |
+| Painel gráfico, extrato de contas | ✅ contas (caixa, banco, aplicação) com saldo e extrato por período, transferências, painel de 12 meses, receita por origem, inadimplência mês a mês, previsão do caixa 30/60/90 dias, orçamento previsto × realizado, prestação de contas (Onda 7) |
+| Movimentação financeira e conferência bancária | ✅ importar extrato OFX/CSV e conferir automático; repasse da folha e do débito com taxa e trânsito; faturas das operadoras contra o cobrado; fornecedores, anexo, parcelas e aprovação; fechamento do mês com trava; recibo em PDF (Onda 7). API do banco, PIX automático e boleto registrado: conectores prontos, aguardando as credenciais |
 | Notificações para a equipe | ✅ mensagens para todos, papel/grupo ou pessoa, com validade, link, etiquetas, caixa de saída e quem leu (Onda 6) |
 | Usuários, grupos e permissão por tela | 🟡 grupos e telas por papel editáveis, quem entrou; ainda só na interface, sem servidor (Onda 6) |
 
