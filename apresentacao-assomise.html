@@ -6338,7 +6338,7 @@ const o40Exp=k=>`<details class="o40-exp"><summary class="btn ghost">Exportar</s
 const o40SalvarCfg=(doc,obj,p,msg)=>escrever(doc,r=>r.set(Object.assign({},obj,p,{editadoEm:new Date().toISOString()})),msg,"app_config");
 
 /* ---- permissões: telas por papel e grupos novos (só na interface, como os papéis) ---- */
-ACESSO.secretaria.push("indicacoes","sorteios","termos","empresas","mensagens");ACESSO.tesouraria.push("indicacoes","empresas","mensagens");ACESSO.diretoria.push("sorteios","mensagens");
+ACESSO.secretaria.push("indicacoes","termos","empresas","mensagens");ACESSO.tesouraria.push("indicacoes","empresas","mensagens");ACESSO.diretoria.push("mensagens");
 if(ACESSO.juridico)ACESSO.juridico.push("mensagens");
 NAV_ALIAS.indicacoes="associados";
 let O40_BASE=null;
@@ -6370,7 +6370,6 @@ async function o40RegAcesso(){if(!editavel()||!quem.id)return;try{await db.colle
 /* menu: entra pelo código */
 (function(){
   const arq=document.querySelector('.nav[href="#arquivo"]'),ev=document.querySelector('.nav[href="#eventos"]'),pv=document.querySelector('.nav[href="#privacidade"]')?.closest(".stage");
-  if(ev)ev.insertAdjacentHTML("afterend",`<a class="nav" href="#sorteios">${ic('<path d="M3 9a2 2 0 0 0 0 6v3a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1v-3a2 2 0 0 0 0-6V6a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1z"/><path d="M14 5v14" stroke-dasharray="2 2"/>')}<span>Sorteios</span></a>`);
   if(arq)arq.insertAdjacentHTML("afterend",`<a class="nav" href="#termos">${ic('<path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 12h7M9 16h5"/>')}<span>Termos e carteirinhas</span></a><a class="nav" href="#empresas">${ic('<path d="M4 21V7l8-4 8 4v14"/><path d="M9 21v-5h6v5M8 10h2M14 10h2"/>')}<span>Empresas (Prefeitura)</span></a>`);
   if(pv)pv.insertAdjacentHTML("beforebegin",`<div class="stage"><h4>Equipe</h4><a class="nav" href="#mensagens">${ic('<path d="M4 5h16v11H8l-4 4z"/><path d="M8 9h8M8 12h5"/>')}<span>Mensagens da equipe</span><span class="badge" id="nav-o40m" hidden></span></a><a class="nav" href="#equipe">${ic('<circle cx="9" cy="8" r="3"/><path d="M3 20c.6-3 3-5 6-5s5.4 2 6 5"/><path d="M16 4.5a3 3 0 0 1 0 6M18 15c1.6.6 2.7 2.4 3 5"/>')}<span>Equipe e permissões</span></a></div>`);
 })();
@@ -6420,7 +6419,7 @@ async function o40Pagar(id){const a=lista.find(x=>x.id===id),ind=a&&lista.find(x
 const o40Eleg=p=>lista.filter(a=>a.sit==="Ativo"&&!a.anonimizadoEm&&!a.bloqueio&&(p==="todos"||!ehNaoSocio(a))&&(p!=="emdia"||!emAtraso(a))).sort(porNome);
 const o40StSor={rascunho:["Rascunho","neutral"],bilhetes:["Bilhetes gerados","warn"],encerrado:["Encerrado","ok"],cancelado:["Cancelado","bad"]};
 const o40Bil=n=>String(n).padStart(4,"0");
-views.sorteios=function(){const ed=editavel(),l=o40.sor.slice().sort((x,y)=>String(y.data||"").localeCompare(String(x.data||""))),ab=l.find(s=>s.id===o40UI.sorAb);
+const o40ViewSorteios=function(){ /* tela tirada do menu a pedido (30/11); código guardado */const ed=editavel(),l=o40.sor.slice().sort((x,y)=>String(y.data||"").localeCompare(String(x.data||""))),ab=l.find(s=>s.id===o40UI.sorAb);
   const card=(s,i)=>{const st=o40StSor[s.status]||o40StSor.rascunho,nb=Object.keys(s.bilhetes||{}).length;
     return `<button class="panel o40-sc${s.id===o40UI.sorAb?" on":""}" data-o40sor="${s.id}" style="--i:${i}"><span class="pill ${st[1]}">${st[0]}</span><b>${esc(s.titulo)}</b><small>${fmtData(s.data)} · ${(s.premios||[]).length} ${o40Pl((s.premios||[]).length,"prêmio","prêmios")}${nb?` · ${nb} bilhetes`:""}</small></button>`};
   return cabecalho("Gestão","Sorteios","Sorteio entre os associados: bilhetes numerados, sorteio prêmio a prêmio e resultado registrado.",ed?`<button class="btn" data-o40sornovo>Novo sorteio</button>`:"")+aviso()+
@@ -6469,9 +6468,7 @@ function o40PSorteios(a){const l=o40.sor.filter(s=>s.status!=="rascunho"&&s.stat
     return `<div class="p-card${ganhou?" ac-ok":""}"><b>${esc(s.titulo)}</b><p class="rank" style="margin:0">Sorteio em ${fmtData(s.data)}</p><div class="o40-pbil"><small>Seu bilhete</small><b class="mono">${o40Bil(n)}</b></div>
      ${ganhou?`<p style="margin:0"><b>Você ganhou: ${esc(ganhou.premio)}!</b> A secretaria entra em contato para a entrega.</p>`:""}
      <p class="rank" style="margin:0">Prêmios: ${(s.premios||[]).map((p,i)=>{const r=(s.resultado||[])[i];return esc(p)+(r?` (bilhete ${o40Bil(r.num)})`:"")}).join(" · ")}</p></div>`}).join(""):`<div class="p-alert">Você não tem bilhetes em sorteios abertos agora. Quando houver sorteio, seu bilhete aparece aqui.</div>`}
-TIT_P.sorteios="Sorteios";O5_TELAS.sorteios=a=>o40PSorteios(a);
-{const base=pMais;pMais=function(a){const h=base(a);if(!o40.sor.some(s=>s.status!=="rascunho"&&(s.bilhetes||{})[a.id]))return h;
-  return h.replace(/(<button class="ax-row-it [^"]*" data-pgo="eventos">[\s\S]*?<\/button>)/,`$1<button class="ax-row-it " data-pgo="sorteios">${IC.festa}<span>Sorteios</span><span class="chev" aria-hidden="true">›</span></button>`)}}
+
 
 /* ---------- story 3 · termos e contratos ---------- */
 const o40Termo=k=>Object.assign({},O40_TERMOS[k]||{titulo:k,texto:""},((o40.termos.itens||{})[k])||{});
@@ -6663,7 +6660,7 @@ const O40_REL={
    res:[["Não sócios",l.length],["Ativos",l.filter(a=>a.sit==="Ativo").length],["Com carteirinha válida",l.filter(a=>a.cartNS&&a.cartNS.validade>=hoje()).length]]}},
  emp:()=>{const l=o40.emp.slice().sort((x,y)=>String(x.razao).localeCompare(String(y.razao),"pt-BR"));return{t:"Empresas da Prefeitura de Aracaju",cols:["Razão social","Nome fantasia","CNPJ","Contato","Telefone","E-mail","Situação","Associados"],rows:l.map(e=>[e.razao,e.fantasia||"",o40CnpjFmt(e.cnpj),e.contato||"",e.tel||"",e.email||"",e.ativa===false?"Desativada":"Ativa",o40EmpAssoc(e.id).length]),
    res:[["Empresas",l.length],["Ativas",l.filter(e=>e.ativa!==false).length],["Associados vinculados",lista.filter(a=>a.empresaId).length]]}}};
-[["indic","o40indic","Indicações","Indicações de associados com a bonificação paga e a pagar."],["sorteio","o40sorteio","Sorteios e ganhadores","Sorteios, bilhetes e ganhadores de cada prêmio."],["ns","o40ns","Carteirinhas de não sócio","Não sócios (academia, natação...) e a validade das carteirinhas."],["emp","o40emp","Empresas da Prefeitura de Aracaju","Empresas da Prefeitura de Aracaju e quantos associados cada uma tem."]].forEach(([k,id,t,d])=>REL.push({id,t,d,mes:false,g(){const o=O40_REL[k]();return{cols:o.cols,rows:o.rows,res:o.res}}}));
+[["indic","o40indic","Indicações","Indicações de associados com a bonificação paga e a pagar."],["ns","o40ns","Carteirinhas de não sócio","Não sócios (academia, natação...) e a validade das carteirinhas."],["emp","o40emp","Empresas da Prefeitura de Aracaju","Empresas da Prefeitura de Aracaju e quantos associados cada uma tem."]].forEach(([k,id,t,d])=>REL.push({id,t,d,mes:false,g(){const o=O40_REL[k]();return{cols:o.cols,rows:o.rows,res:o.res}}}));
 function o40Exportar(k,formato){const o=O40_REL[k]();exportarTabela({nome:o.t.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[^a-z0-9]+/g,"-")+"-"+hoje(),titulo:o.t,sub:o.res.map(r=>r.join(": ")).join(" · "),cols:o.cols,rows:o.rows,formato,log:["Exportou "+o.t,null,formato.toUpperCase()]})}
 
 /* ---------- cliques, change e ligação ---------- */
